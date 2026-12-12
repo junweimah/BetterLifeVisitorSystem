@@ -2,7 +2,7 @@
 window.APP_CONFIG = {
   // Paste your Google Apps Script "Web app" URL here (ends with /exec).
   // Leave it empty to run in DEMO MODE: data is kept only on this device.
-  API_URL: "",
+  API_URL: "https://script.google.com/macros/s/AKfycbyoYMt2bXrQa3MsaYa2T56QWQ6fIW1a1hcoPVvf6HT6hEjcMnRyYBIxrDD0_ZJV8Ipr/exec",
 
   // Shown in the header and login screen.
   ESTATE_NAME: "Better Life",
