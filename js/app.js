@@ -618,15 +618,32 @@
       if (form.license && !form.plate) setTimeout(() => $('#plate').focus(), 50);
     };
 
+    // Plate: no spaces. The text is NOT rewritten on every keystroke: doing that
+    // confuses phone keyboards (Android's "double-space = full stop" then deletes
+    // the previous letter). Instead the saved value is always cleaned, and the
+    // field itself is tidied once typing pauses or the guard leaves the field.
     const plate = $('#plate');
-    plate.oninput = () => {
-      // Spaces and symbols are removed as they are typed; keep the cursor in place.
-      const pos = cleanPlate(plate.value.slice(0, plate.selectionStart || 0)).length;
+    let composing = false, tidyTimer = null;
+    const tidyPlate = () => {
+      clearTimeout(tidyTimer);
+      if (composing) return;
       const v = cleanPlate(plate.value);
-      if (v !== plate.value) { plate.value = v; try { plate.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } }
-      form.plate = v; paintStatus();
+      if (v === plate.value) return;
+      const pos = cleanPlate(plate.value.slice(0, plate.selectionStart || 0)).length;
+      plate.value = v;
+      if (document.activeElement === plate) { try { plate.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } }
     };
-    plate.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); plate.blur(); } };
+    plate.oninput = () => {
+      form.plate = cleanPlate(plate.value); paintStatus();
+      clearTimeout(tidyTimer); tidyTimer = setTimeout(tidyPlate, 900);
+    };
+    plate.addEventListener('compositionstart', () => { composing = true; });
+    plate.addEventListener('compositionend', () => { composing = false; clearTimeout(tidyTimer); tidyTimer = setTimeout(tidyPlate, 900); });
+    plate.addEventListener('blur', () => { composing = false; tidyPlate(); });
+    plate.onkeydown = (e) => {
+      if (e.key === ' ' || e.key === 'Spacebar') e.preventDefault(); // hardware keyboards / iPhone: block space outright
+      if (e.key === 'Enter') { e.preventDefault(); plate.blur(); }
+    };
 
     $$('.seg [data-street]').forEach((b) => {
       b.onclick = () => {
