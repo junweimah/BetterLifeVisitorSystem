@@ -57,6 +57,7 @@
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
     download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>',
+    offline: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M9.9 5.2A15 15 0 0 1 22 8.8"/><path d="M5 12.6a10 10 0 0 1 3.4-2M13.5 10.2A10 10 0 0 1 19 12.6"/><path d="M8.5 16.1a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r=".8" fill="currentColor"/><path d="M3 3l18 18"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   };
 
@@ -78,6 +79,7 @@
 
   // ---------- API ----------
   class AuthError extends Error {}
+  class NetworkError extends Error {}
 
   async function api(action, payload) {
     const body = Object.assign({ action, token: session && session.token }, payload || {});
@@ -94,9 +96,12 @@
           redirect: 'follow',
         });
       } catch (e) {
-        throw new Error('No connection. Check the phone has internet and try again.');
+        setOnline(false);
+        throw new NetworkError('No internet connection.');
       }
-      try { data = await res.json(); } catch (e) { throw new Error('The server gave an unexpected reply. Check API_URL in config.js.'); }
+      // A page that is not JSON usually means a Wi-Fi login page or no real internet.
+      try { data = await res.json(); } catch (e) { setOnline(false); throw new NetworkError('No working internet connection (server not reachable).'); }
+      setOnline(true);
     }
     if (!data.ok) {
       if (data.code === 'AUTH') throw new AuthError(data.error || 'Please log in again.');
@@ -145,6 +150,7 @@
     },
     async call(req) {
       await sleep(250 + Math.random() * 250);
+      if (req.action === 'ping') return { ok: true };
       if (req.action === 'login') {
         const u = String(req.username || '').trim().toLowerCase();
         const acct = this.users[u];
@@ -157,9 +163,14 @@
       const user = { u, r: acct.role, name: acct.name };
       if (req.action === 'submit') {
         if (!String(req.notes || '').trim()) return { ok: false, error: 'Please enter the note/reason for the visit.' };
-        const now = new Date();
-        const id = 'DEMO-' + now.getTime();
+        const dup = req.clientId && this.records().find((r) => r.clientId === req.clientId);
+        if (dup) return { ok: true, record: dup, duplicate: true };
+        const received = new Date();
+        const cap = req.capturedAt ? new Date(req.capturedAt) : received;
+        const now = received - cap > 120000 && received - cap < 30 * 864e5 ? cap : received;
+        const id = 'DEMO-' + now.getTime() + '-' + Math.random().toString(36).slice(2, 6);
         const rec = {
+          clientId: req.clientId || '', syncedAt: received.toISOString(),
           id, ts: now.toISOString(), date: ymd(now), time: hms(now), street: req.street,
           house: String(req.house || '').toUpperCase(), plate: cleanPlate(req.plate).trim(),
           licensePhotoId: 'local:' + id + ':lic', platePhotoId: req.platePhoto ? 'local:' + id + ':plate' : '',
@@ -213,6 +224,135 @@
     return c.toDataURL('image/jpeg', 0.8);
   }
 
+  // ---------- Outbox: entries saved on this phone until uploaded ----------
+  // IndexedDB holds far more than localStorage (hundreds of photos), and
+  // survives closing the browser or restarting the phone.
+  const Outbox = (() => {
+    let dbp = null;
+    const open = () => {
+      if (!dbp) {
+        dbp = new Promise((resolve, reject) => {
+          if (!window.indexedDB) return reject(new Error('Phone storage not available'));
+          const r = indexedDB.open('better_life_visitor_outbox', 1);
+          r.onupgradeneeded = () => r.result.createObjectStore('entries', { keyPath: 'clientId' });
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = () => reject(r.error || new Error('Phone storage not available'));
+        });
+        dbp.catch(() => { dbp = null; });
+      }
+      return dbp;
+    };
+    const run = (mode, fn) => open().then((db) => new Promise((resolve, reject) => {
+      const t = db.transaction('entries', mode);
+      const req = fn(t.objectStore('entries'));
+      t.oncomplete = () => resolve(req ? req.result : undefined);
+      t.onerror = () => reject(t.error || new Error('Phone storage error'));
+      t.onabort = () => reject(t.error || new Error('Phone storage is full'));
+    }));
+    return {
+      put: (e) => run('readwrite', (st) => st.put(e)),
+      del: (id) => run('readwrite', (st) => st.delete(id)),
+      all: () => run('readonly', (st) => st.getAll()).then((l) => (l || []).sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))),
+    };
+  })();
+
+  const newClientId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID()
+    : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10));
+
+  // A saved entry, shaped like a server record, for showing on screen.
+  const localRecord = (e) => {
+    const d = new Date(e.createdAt);
+    return { clientId: e.clientId, date: ymd(d), time: hms(d), plate: e.payload.plate, house: e.payload.house,
+      street: e.payload.street, notes: e.payload.notes, pending: true, lastError: e.lastError || '' };
+  };
+
+  const Sync = { online: DEMO ? true : navigator.onLine !== false, syncing: false, pending: 0, authNeeded: false, lastError: '' };
+
+  function setOnline(v) {
+    if (Sync.online === v) return;
+    Sync.online = v;
+    paintNet();
+    if (v) { // back online: upload what is waiting and refresh today's list
+      loadRecent();
+      if (Sync.pending) setTimeout(() => syncNow(), 300);
+    }
+  }
+
+  async function refreshPending() {
+    try { Sync.pending = (await Outbox.all()).length; } catch (e) { /* storage unavailable */ }
+    paintNet();
+  }
+
+  /** Upload waiting entries, oldest first. Safe to call any time. */
+  async function syncNow(manual) {
+    if (Sync.syncing || !session) return;
+    let list;
+    try { list = await Outbox.all(); } catch (e) { return; }
+    Sync.pending = list.length;
+    if (!list.length) { paintNet(); if (manual) toast('Nothing waiting to upload.'); return; }
+    Sync.syncing = true; Sync.lastError = ''; paintNet();
+    let done = 0;
+    for (const e of list) {
+      try {
+        await api('submit', Object.assign({}, e.payload, { clientId: e.clientId, capturedAt: e.createdAt, deviceTime: e.createdAt }));
+        await Outbox.del(e.clientId);
+        done++; Sync.pending--; Sync.authNeeded = false;
+        paintNet(); paintSaveStatus(e.clientId, 'uploaded');
+      } catch (err) {
+        if (err instanceof NetworkError) break;               // still offline: try again later
+        if (err instanceof AuthError) { Sync.authNeeded = true; break; }
+        e.attempts = (e.attempts || 0) + 1;                   // the server refused this entry
+        e.lastError = err.message; Sync.lastError = err.message;
+        await Outbox.put(e).catch(() => {});
+      }
+    }
+    Sync.syncing = false;
+    await refreshPending();
+    paintSaveStatus();
+    if (done) { toast(`${done} saved entr${done === 1 ? 'y' : 'ies'} uploaded.`); A.loaded = false; loadRecent(); }
+    else if (manual && !Sync.online) toast('Still no internet. The entries are safe on this phone.', 'error');
+  }
+
+  function ping() { if (!DEMO) api('ping').catch(() => {}); }
+
+  // The banner under the header: no internet / waiting to upload / login needed.
+  function paintNet() {
+    const el = $('#netBanner');
+    if (!el) return;
+    const n = Sync.pending;
+    const ent = (k) => `${k} entr${k === 1 ? 'y' : 'ies'}`;
+    let cls = '', html = '';
+    if (Sync.authNeeded) {
+      cls = 'bad';
+      html = `<span><b>Your login has ended.</b> ${n ? `Log in again to upload ${ent(n)} saved on this phone.` : 'Please log in again.'}</span><button class="nb-btn" data-net="login">Log in</button>`;
+    } else if (!Sync.online) {
+      cls = 'bad';
+      html = `${ICON.offline}<span><b>No internet.</b> ${n ? `<b>${ent(n)}</b> saved on this phone, waiting.` : 'Entries will be saved on this phone.'} They upload automatically when the internet is back.</span>${n ? '<button class="nb-btn" data-net="sync">Sync now</button>' : ''}`;
+    } else if (Sync.syncing && n) {
+      cls = 'info';
+      html = `<span class="nb-spin"></span><span>Uploading ${ent(n)} saved on this phone…</span>`;
+    } else if (n) {
+      cls = 'warn';
+      html = `<span><b>${ent(n)}</b> saved on this phone, not uploaded yet.${Sync.lastError ? ` <small>(${esc(Sync.lastError)})</small>` : ''}</span><button class="nb-btn" data-net="sync">Sync now</button>`;
+    }
+    el.className = 'net-banner ' + cls;
+    el.hidden = !html;
+    el.innerHTML = html;
+    const sb = $('[data-net="sync"]', el); if (sb) sb.onclick = () => syncNow(true);
+    const lb = $('[data-net="login"]', el); if (lb) lb.onclick = () => { setSession(null); Sync.authNeeded = false; renderLogin(); };
+  }
+
+  // Status line on the "Visitor saved" screen.
+  function paintSaveStatus(id, state) {
+    const el = $('#saveStatus');
+    if (!el || (id && el.dataset.id !== id)) return;
+    if (state === 'uploaded') el.dataset.state = 'uploaded';
+    if (el.dataset.state === 'uploaded') { el.innerHTML = `${ICON.check}<span>Uploaded</span>`; el.className = 'save-status ok'; return; }
+    if (Sync.syncing) { el.innerHTML = '<span class="nb-spin"></span><span>Uploading…</span>'; el.className = 'save-status'; return; }
+    el.innerHTML = `${ICON.offline}<span>${Sync.online ? 'Saved on this phone. It will upload shortly.' : 'No internet. Saved on this phone. It will upload when the internet is back.'}</span>`;
+    el.className = 'save-status wait';
+  }
+
   // ---------- image compression ----------
   async function compressImage(file, maxDim = 1600, quality = 0.72) {
     let src, w, h;
@@ -251,15 +391,19 @@
         </div>
         ${u ? `<span class="who">${esc(u.name)}</span><button class="icon-btn" id="logoutBtn" aria-label="Log out">${ICON.logout}</button>` : ''}
       </header>
+      <div id="netBanner" class="net-banner" role="status" hidden></div>
       ${DEMO ? '<div class="demo-banner"><b>Demo mode</b> — data stays on this device. Set API_URL in config.js to go live.</div>' : ''}`;
   }
 
   function bindLogout() {
     const b = $('#logoutBtn');
     if (b) b.onclick = () => {
-      if (!confirm('Log out?')) return;
+      const n = Sync.pending;
+      const msg = n ? `${n} entr${n === 1 ? 'y is' : 'ies are'} saved on this phone but not uploaded yet.\nThey stay safe on this phone and upload after you log in again.\n\nLog out anyway?` : 'Log out?';
+      if (!confirm(msg)) return;
       setSession(null); renderLogin();
     };
+    paintNet();
   }
 
   function route() {
@@ -297,7 +441,9 @@
         const res = await api('login', { username: $('#u').value, password: $('#p').value });
         setSession({ token: res.token, user: res.user, exp: res.exp });
         A.loaded = false; A.records = [];
+        Sync.authNeeded = false;
         route();
+        syncNow(); // upload anything saved on this phone while logged out
       } catch (err) {
         renderLogin(err.message);
       }
@@ -370,22 +516,40 @@
   }
 
   async function loadRecent() {
-    const box = $('#recentList');
-    if (!box) return;
-    let list;
+    if (!$('#recentList')) return;
+    const today = ymd(new Date());
+    const cache = store.get('vs_today_cache', null);
+    let server = cache && cache.date === today ? cache.records : null;
+    await paintRecent(server, true);
     try {
-      list = (await api('today')).records || [];
+      server = (await api('today')).records || [];
+      store.set('vs_today_cache', { date: today, records: server });
     } catch (err) {
-      if (err instanceof AuthError) return handleError(err);
-      if ($('#recentList')) $('#recentList').innerHTML = `<div class="empty">Could not load today's entries. ${esc(err.message)}</div>`;
+      if (err instanceof AuthError) { Sync.authNeeded = true; paintNet(); }
+      await paintRecent(server, true);
       return;
     }
+    await paintRecent(server, false);
+  }
+
+  // Entries waiting on this phone are listed first, marked "Not uploaded".
+  async function paintRecent(server, stale) {
     if (!$('#recentList')) return;
-    $('#recentCount').textContent = list.length;
-    $('#recentList').innerHTML = list.length
-      ? `<ul>${list.slice(0, 50).map((r) => `<li><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`).join('')}</ul>`
-        + (list.length > 50 ? `<div class="empty">+ ${list.length - 50} more (admin can see all)</div>` : '')
-      : '<div class="empty">Nothing recorded yet today.</div>';
+    let pend = [];
+    try { pend = (await Outbox.all()).map(localRecord).reverse(); } catch (e) { /* ignore */ }
+    if (!$('#recentList')) return;
+    const pendIds = new Set(pend.map((r) => r.clientId));
+    const srv = (server || []).filter((r) => !r.clientId || !pendIds.has(r.clientId));
+    const today = ymd(new Date());
+    const row = (r) => `<li class="${r.pending ? 'pending' : ''}"><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}${r.pending ? `<small class="nu">${r.date === today ? '' : esc(prettyDate(r.date)) + ' · '}Not uploaded</small>` : ''}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`;
+    const all = pend.concat(srv);
+    $('#recentCount').textContent = server === null && !pend.length ? '…' : String(pend.filter((r) => r.date === today).length + srv.length);
+    let html = all.length ? `<ul>${all.slice(0, 60).map(row).join('')}</ul>` : '';
+    if (all.length > 60) html += `<div class="empty">+ ${all.length - 60} more (admin can see all)</div>`;
+    if (server === null && stale) html += `<div class="empty">${Sync.online ? 'Loading…' : "No internet. Today's list from the server will show when the internet is back."}</div>`;
+    else if (stale && !Sync.online) html += '<div class="empty muted-note">No internet. Showing the list from the last time it loaded.</div>';
+    else if (!all.length) html = '<div class="empty">Nothing recorded yet today.</div>';
+    $('#recentList').innerHTML = html;
   }
 
   function paintLicense() {
@@ -497,23 +661,38 @@
       }
       const btn = $('#saveBtn');
       btn.disabled = true; btn.textContent = 'Saving…';
-      try {
-        const res = await api('submit', {
+      // 1) Save on the phone first (works with no internet). 2) Upload in the background.
+      const entry = {
+        clientId: newClientId(), createdAt: new Date().toISOString(), user: session.user.u, attempts: 0,
+        payload: {
           street: form.street, house: form.house.trim(), plate: form.plate.trim(), notes: form.notes.trim(),
-          licensePhoto: form.license, platePhoto: form.platePhoto || '', deviceTime: new Date().toISOString(),
-        });
-        const r = res.record;
-        form = blankForm();
-        A.loaded = false; // admin's records list reloads with the new entry
-        showSaved(r);
-      } catch (err) {
-        btn.disabled = false; btn.textContent = 'Save entry';
-        handleError(err);
+          licensePhoto: form.license, platePhoto: form.platePhoto || '',
+        },
+      };
+      try {
+        await Outbox.put(entry);
+      } catch (storeErr) {
+        // Phone storage unavailable or full: fall back to uploading straight away.
+        try {
+          const res = await api('submit', Object.assign({}, entry.payload, { clientId: entry.clientId, capturedAt: entry.createdAt, deviceTime: entry.createdAt }));
+          form = blankForm(); A.loaded = false;
+          showSaved(res.record, null);
+        } catch (err) {
+          btn.disabled = false; btn.textContent = 'Save entry';
+          if (err instanceof NetworkError) toast('Could not save: the phone storage is full and there is no internet. Connect to the internet, then save again.', 'error');
+          else handleError(err);
+        }
+        return;
       }
+      form = blankForm();
+      A.loaded = false; // admin's records list reloads with the new entry
+      Sync.pending++;
+      showSaved(localRecord(entry), entry.clientId);
+      syncNow();
     };
   }
 
-  function showSaved(r) {
+  function showSaved(r, clientId) {
     const el = document.createElement('div');
     el.className = 'overlay';
     el.innerHTML = `
@@ -523,8 +702,10 @@
       <div class="plate-big">${esc(r.plate)}</div>
       <div class="meta">to No. ${esc(r.house)} ${streetTag(r.street)}</div>
       <div class="meta">${esc(r.notes)}</div>
+      ${clientId ? `<div class="save-status" id="saveStatus" data-id="${esc(clientId)}"></div>` : `<div class="save-status ok">${ICON.check}<span>Uploaded</span></div>`}
       <button class="btn big" id="nextBtn">Next visitor</button>`;
     document.body.appendChild(el);
+    if (clientId) paintSaveStatus();
     const done = () => { el.remove(); route(); window.scrollTo(0, 0); };
     $('#nextBtn', el).onclick = done;
     $('#nextBtn', el).focus();
@@ -715,7 +896,7 @@
     $('#results').innerHTML = `<table class="data">
       <thead><tr><th>Date &amp; time</th><th>Plate</th><th>House</th><th>Photos</th><th>Recorded by</th><th>Note/Reason</th></tr></thead>
       <tbody>${rows.map((r) => `<tr>
-        <td class="c-when"><div class="when"><b>${esc(prettyDate(r.date))}</b><span>${esc(r.time)}</span> ${periodTag(periodOfRec(r))}</div></td>
+        <td class="c-when"><div class="when"><b>${esc(prettyDate(r.date))}</b><span>${esc(r.time)}</span> ${periodTag(periodOfRec(r))}${uploadedLater(r)}</div></td>
         <td class="c-plate"><span class="plate-tag">${esc(r.plate)}</span></td>
         <td class="c-house"><span class="house-no">No. ${esc(r.house)}</span> ${streetTag(r.street)}</td>
         <td class="c-photos">
@@ -732,6 +913,14 @@
   }
 
   // Only the photo buttons in the list are clickable.
+  // Entries saved on the phone with no internet and uploaded more than 5 minutes later.
+  function uploadedLater(r) {
+    if (!r.syncedAt || !r.ts) return '';
+    const s = new Date(r.syncedAt);
+    if (s - new Date(r.ts) < 5 * 60000) return '';
+    return `<div class="late" title="Saved on the phone without internet, uploaded ${esc(ymd(s) + ' ' + hms(s))}">Uploaded later · ${esc(ymd(s) === r.date ? hm(hms(s)) : prettyDate(ymd(s)) + ' ' + hm(hms(s)))}</div>`;
+  }
+
   function bindTableClicks() {
     $$('[data-photo]').forEach((b) => b.onclick = () => {
       const r = A.records.find((x) => x.id === b.dataset.id);
@@ -772,8 +961,8 @@
     if (!list.length) return toast('Nothing to export.');
     const driveLink = (id) => (!id || DEMO ? '' : 'https://drive.google.com/file/d/' + id + '/view');
     const cell = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const head = ['Date', 'Time', 'Period', 'Street', 'House No', 'Plate No', 'Recorded By', 'Note/Reason', 'License Photo', 'Plate Photo', 'ID'];
-    const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, periodOfRec(r), r.street, r.house, r.plate, r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.id].map(cell).join(',')));
+    const head = ['Date', 'Time', 'Period', 'Street', 'House No', 'Plate No', 'Recorded By', 'Note/Reason', 'License Photo', 'Plate Photo', 'Uploaded At', 'ID'];
+    const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, periodOfRec(r), r.street, r.house, r.plate, r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.syncedAt ? ymd(new Date(r.syncedAt)) + ' ' + hms(new Date(r.syncedAt)) : '', r.id].map(cell).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const [from, to] = rangeDates();
     const a = document.createElement('a');
@@ -784,5 +973,22 @@
   }
 
   // ---------- start ----------
+  // Cache the app on the phone so it opens even with no internet.
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  // Ask the browser not to clear saved entries when the phone is low on space.
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+  window.addEventListener('online', () => { ping(); syncNow(); });
+  window.addEventListener('offline', () => setOnline(false));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && session) { syncNow(); if (!Sync.online) ping(); } });
+  setInterval(() => {
+    if (!session) return;
+    if (Sync.pending) syncNow();      // keep trying to upload
+    else if (!Sync.online) ping();    // check whether the internet is back
+  }, 20000);
+
   route();
+  refreshPending().then(() => { if (session) syncNow(); });
 })();

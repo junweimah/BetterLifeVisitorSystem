@@ -119,6 +119,23 @@ If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browse
 
 The Google Sheet is always available as a second view of the same data.
 
+## Working without internet
+
+The guard can keep recording when the guard-house phone has no internet:
+
+- **Every entry is saved on the phone first**, in the browser's own storage (IndexedDB), and then uploaded. This storage has room for hundreds of entries with photos, and it survives closing the browser or restarting the phone.
+- **A red banner** at the top says **No internet** and how many entries are waiting. After saving, the confirmation screen also says whether the entry was uploaded or is waiting on the phone.
+- **Uploads happen automatically** when the internet comes back. The phone checks every 20 seconds, and also as soon as it reconnects or the app is reopened. The guard can also tap **Sync now** on the banner.
+- **Times are kept.** An entry uploaded later keeps the time the guard pressed Save, so its date, time and period are correct. The sheet's **Synced At** column records when it actually uploaded. In the admin list, such entries show **"Uploaded later · 14:20"** under the time.
+- **No duplicates.** Each entry carries an ID (the sheet's **Client ID** column). If an upload is interrupted and retried, the server recognises it and doesn't add a second row.
+- **The app itself opens offline.** After the guard has opened the site once with internet, the phone keeps a copy of it (via the file `sw.js`). The page then loads even with no internet at all.
+- If the guard's login has ended, the banner says so, and the waiting entries upload right after logging in again. Logging out doesn't delete them, and the app warns first if any are still waiting.
+
+Keep in mind:
+- **Logging in needs internet.** Guard logins last 30 days, so the guard phone normally stays logged in.
+- **Use the same browser.** Entries are saved in the browser that recorded them, so the guard should always use the same browser (or the home-screen icon) on the guard phone.
+- **Today's entries list needs internet.** While offline, it shows the last list it loaded, plus the phone's own waiting entries marked **Not uploaded**.
+
 ## Settings
 
 | What | Where |
@@ -157,5 +174,6 @@ css/app.css           styles (phone first)
 js/app.js             app logic, including demo mode and photo compression
 manifest.webmanifest  "Add to Home Screen" support
 assets/               icons
+sw.js                 keeps a copy of the app on the phone so it opens offline
 backend/Code.gs       Google Apps Script backend (paste into Apps Script; GitHub Pages does not run it)
 ```

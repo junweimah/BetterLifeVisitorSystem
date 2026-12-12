@@ -51,6 +51,7 @@ const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 const HEADERS = [
   'ID', 'Timestamp', 'Date', 'Time', 'Street', 'House No', 'Plate No',
   'License Photo ID', 'Plate Photo ID', 'Recorded By', 'Note/Reason', 'Device Time', 'Period',
+  'Synced At', 'Client ID',
 ];
 
 /** Time-of-day periods, by the hour they start (24-hour clock). */
@@ -86,9 +87,8 @@ function setup() {
   sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold');
   sheet.setFrozenRows(1);
   // Keep text columns as text so "012" or "8/7" are not turned into numbers/dates.
-  sheet.getRange('A:A').setNumberFormat('@');
-  sheet.getRange('C:M').setNumberFormat('@');
-  sheet.getRange('B:B').setNumberFormat('yyyy-mm-dd hh:mm:ss');
+  rowFormats_().forEach((f, i) => sheet.getRange(1, i + 1, sheet.getMaxRows(), 1).setNumberFormat(f));
+  sheet.getRange(1, 1, 1, HEADERS.length).setNumberFormat('@');
 
   let folderId = props.getProperty('FOLDER_ID');
   let folder = null;
@@ -120,6 +120,7 @@ function doPost(e) {
   }
   try {
     if (req.action === 'login') return json_(login_(req));
+    if (req.action === 'ping') return json_({ ok: true }); // lets the phone check it is back online
 
     const user = verifyToken_(req.token);
     if (!user) return json_({ ok: false, code: 'AUTH', error: 'Your session has ended. Please log in again.' });
@@ -216,21 +217,37 @@ function submit_(req, user) {
   if (!notes) throw new Error('Please enter the note/reason for the visit.');
   const deviceTime = safeText_(req.deviceTime, 40);
 
-  const now = new Date();
-  const id = Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
+  // Entries are saved on the phone first and uploaded when there is internet.
+  // clientId lets a retried upload be recognised, so it never makes a second row.
+  const clientId = String(req.clientId || '').replace(/[^A-Za-z0-9\-]/g, '').slice(0, 40);
+  if (clientId) {
+    const existing = findByClientId_(clientId);
+    if (existing) return { ok: true, record: existing, duplicate: true };
+  }
+
+  const received = new Date();
+  const captured = captureTime_(req.capturedAt, received);
+  const id = Utilities.formatDate(captured, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
              Utilities.getUuid().replace(/-/g, '').slice(0, 5).toUpperCase();
 
-  const folder = monthFolder_(now); // e.g. Better Life Visitor Photos / 2026 / Dec
+  const folder = monthFolder_(captured); // e.g. Better Life Visitor Photos / 2026 / 12 Dec
   const licenseId = savePhoto_(folder, req.licensePhoto, id + '_license.jpg');
   const plateId = req.platePhoto ? savePhoto_(folder, req.platePhoto, id + '_plate.jpg') : '';
 
-  const date = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
-  const time = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
-  const row = [id, now, date, time, street, house, plate, licenseId, plateId, user.u, notes, deviceTime, periodOf_(time)];
+  const date = Utilities.formatDate(captured, TIMEZONE, 'yyyy-MM-dd');
+  const time = Utilities.formatDate(captured, TIMEZONE, 'HH:mm:ss');
+  const row = [id, captured, date, time, street, house, plate, licenseId, plateId, user.u, notes, deviceTime,
+               periodOf_(time), received, clientId];
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    // Check again inside the lock, in case the same entry arrived twice at once.
+    const dup = clientId ? findByClientId_(clientId) : null;
+    if (dup) {
+      [licenseId, plateId].forEach((fid) => { if (fid) { try { DriveApp.getFileById(fid).setTrashed(true); } catch (e) { /* ignore */ } } });
+      return { ok: true, record: dup, duplicate: true };
+    }
     const sheet = sheet_();
     ensureHeaders_(sheet);
     const r = sheet.getLastRow() + 1;
@@ -238,12 +255,40 @@ function submit_(req, user) {
     const range = sheet.getRange(r, 1, 1, row.length);
     // Set the formats first so Sheets keeps "8/7", "2026-12-12" etc. as text
     // instead of turning them into dates (appendRow does that).
-    range.setNumberFormats([HEADERS.map((h) => (h === 'Timestamp' ? 'yyyy-mm-dd hh:mm:ss' : '@'))]);
+    range.setNumberFormats([rowFormats_()]);
     range.setValues([row]);
   } finally {
     lock.releaseLock();
   }
   return { ok: true, record: toRecord_(row) };
+}
+
+/**
+ * The time the guard pressed Save on the phone. Used only when the upload came
+ * later (more than 2 minutes); a live upload keeps the server's own clock.
+ * Ignored if the phone's clock is clearly wrong (in the future, or > 30 days old).
+ */
+function captureTime_(capturedAt, received) {
+  const t = capturedAt ? new Date(String(capturedAt)) : null;
+  if (!t || isNaN(t.getTime())) return received;
+  const diff = received.getTime() - t.getTime();
+  if (diff < 2 * 60 * 1000) return received;           // uploaded straight away
+  if (diff > 30 * 24 * 3600 * 1000) return received;   // phone clock looks wrong
+  return t;
+}
+
+function findByClientId_(clientId) {
+  const sheet = sheet_();
+  const last = sheet.getLastRow();
+  if (last < 2 || sheet.getLastColumn() < COL['Client ID'] + 1) return null;
+  const cell = sheet.getRange(2, COL['Client ID'] + 1, last - 1, 1)
+    .createTextFinder(clientId).matchEntireCell(true).findNext();
+  if (!cell) return null;
+  return toRecord_(sheet.getRange(cell.getRow(), 1, 1, HEADERS.length).getValues()[0]);
+}
+
+function rowFormats_() {
+  return HEADERS.map((h) => (h === 'Timestamp' || h === 'Synced At' ? 'yyyy-mm-dd hh:mm:ss' : '@'));
 }
 
 function list_(req) {
@@ -258,7 +303,7 @@ function today_() {
   const d = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   const recs = readRecords_(d, d, 300).map((r) => ({
     id: r.id, ts: r.ts, date: r.date, time: r.time, street: r.street,
-    house: r.house, plate: r.plate, by: r.by, notes: r.notes, period: r.period,
+    house: r.house, plate: r.plate, by: r.by, notes: r.notes, period: r.period, clientId: r.clientId,
   }));
   return { ok: true, records: recs };
 }
@@ -326,6 +371,8 @@ function toRecord_(v) {
     platePhotoId: String(v[COL['Plate Photo ID']] || ''),
     by: String(v[COL['Recorded By']] || ''),
     notes: String(v[COL['Note/Reason']] || ''),
+    syncedAt: v[COL['Synced At']] instanceof Date ? v[COL['Synced At']].toISOString() : '',
+    clientId: String(v[COL['Client ID']] || ''),
   };
 }
 
@@ -375,7 +422,7 @@ function repairRows() {
     out[COL['Period']] = r.period;
     return out;
   });
-  range.setNumberFormats(fixed.map(() => HEADERS.map((h) => (h === 'Timestamp' ? 'yyyy-mm-dd hh:mm:ss' : '@'))));
+  range.setNumberFormats(fixed.map(() => rowFormats_()));
   range.setValues(fixed);
   Logger.log('Repaired ' + fixed.length + ' rows.');
 }
