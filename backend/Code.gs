@@ -43,7 +43,7 @@ const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 
 const HEADERS = [
   'ID', 'Timestamp', 'Date', 'Time', 'Street', 'House No', 'Plate No',
-  'License Photo ID', 'Plate Photo ID', 'Recorded By', 'Notes', 'Device Time',
+  'License Photo ID', 'Plate Photo ID', 'Recorded By', 'Note/Reason', 'Device Time',
 ];
 const COL = HEADERS.reduce((m, h, i) => (m[h] = i, m), {});
 
@@ -178,6 +178,7 @@ function submit_(req, user) {
   if (!req.licensePhoto) throw new Error("Please take a photo of the driver's license.");
 
   const notes = safeText_(req.notes, 300);
+  if (!notes) throw new Error('Please enter the note/reason for the visit.');
   const deviceTime = safeText_(req.deviceTime, 40);
 
   const now = new Date();
@@ -255,7 +256,7 @@ function toRecord_(v) {
     licensePhotoId: String(v[COL['License Photo ID']] || ''),
     platePhotoId: String(v[COL['Plate Photo ID']] || ''),
     by: String(v[COL['Recorded By']] || ''),
-    notes: String(v[COL['Notes']] || ''),
+    notes: String(v[COL['Note/Reason']] || ''),
   };
 }
 

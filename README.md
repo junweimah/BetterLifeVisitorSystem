@@ -2,8 +2,8 @@
 
 A phone-first visitor log for a gated and guarded neighbourhood.
 
-- **Guard** (on the guard-house phone) photographs the driver's license, types the car plate (plate photo is optional), taps the street (**8/7** or **8/6**), types the house number and saves. The date and time are stamped automatically by the server when the entry is saved.
-- **Admin** logs in to see every visit in a table, with filters by date range, street, house number, plate and note. The admin page also shows summary counts and a CSV export, and you can view each photo.
+- **Guard** (on the guard-house phone) photographs the driver's license, types the car plate (plate photo is optional), taps the street (**8/7** or **8/6**), types the house number, gives a note/reason for the visit and saves. The date and time are stamped automatically by the server when the entry is saved.
+- **Admin** logs in to see every visit in a table, with filters by date range, street, house number, plate and note/reason. Each street has its own colour tag (8/7 blue, 8/6 orange). The admin page also shows summary counts and a CSV export, and you can view each photo.
 
 Phase 2 (residents pre-registering visitors) is not built yet.
 
@@ -48,6 +48,17 @@ Use the Google account the committee will own, ideally a shared committee Gmail 
    - *Who has access*: **Anyone** (the script checks logins itself)
 7. Click **Deploy** and copy the **Web app URL**. It ends in `/exec`.
 
+### If running `setup` shows "An unknown error has occurred, please try again later."
+
+Google shows this generic message for several different problems. Check these in order:
+
+1. **More than one Google account is signed in to the browser.** This is the most common cause. Open an **Incognito/Private window**, sign in with **only** the account that owns the sheet, open the sheet → **Extensions → Apps Script**, and run `setup` again.
+2. **The wrong function is selected.** The dropdown next to **Run** must say `setup`, not `doGet` or `doPost`.
+3. **The V8 runtime is off.** Go to **Project Settings (⚙️)** and tick **Enable Chrome V8 runtime**.
+4. **The account is a work or school Google account.** The organisation may block Apps Script or Drive access. Use a personal Gmail account instead.
+5. **Find the real error.** In the left sidebar, open **Executions** (☰ icon) and click the failed `setup` run. It shows the actual message.
+6. **Google is having a temporary problem.** Wait a few minutes, reload the page and try again.
+
 > If you edit `Code.gs` later, for example to change a password, go to **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. The URL stays the same.
 
 ## 2. Website setup (GitHub Pages)
@@ -72,14 +83,13 @@ If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browse
 
 ## Using it
 
-**Guard:** tap the license box to take the photo → type the plate → tap 8/7 or 8/6 → type the house number → **Save entry** → **Next visitor**. If a house number has a letter (for example 12A), tap **ABC** to switch the keyboard. The bottom of the screen lists entries saved from that phone today, so the guard can check them.
+**Guard:** tap the license box to take the photo → type the plate → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. If a house number has a letter (for example 12A), tap **ABC** to switch the keyboard. The bottom of the screen lists entries saved from that phone today, so the guard can check them.
 
 **Admin:**
 - Use the date chips (Today, Yesterday, 7 days, 30 days, This month, All time, Custom) to pick a range.
-- Filter by street, house number, plate (partial matches work, and spaces don't matter) and note or guard.
-- Tap any plate or house badge to filter by it.
-- Click a column header to sort.
-- Tap **License** or **Plate** on a row to view that photo, and download it from there.
+- Filter by street, house number, plate (partial matches work, and spaces don't matter) and note/reason or guard.
+- Visits are listed newest first, with alternating row colours.
+- In the list, only the **License** and **Plate** buttons are clickable. They open that photo, which you can download from there.
 - **CSV** exports the filtered rows. The CSV includes Drive links to the photos, which open for anyone the Drive folder is shared with.
 - The **New entry** tab lets the admin record a visit too.
 
@@ -90,9 +100,10 @@ The Google Sheet is always available as a second view of the same data.
 | What | Where |
 |---|---|
 | Usernames and passwords | `USERS` in `backend/Code.gs` (redeploy after changing) |
-| Streets | `STREETS` in **both** `backend/Code.gs` and `config.js` |
+| Streets | `STREETS` in **both** `backend/Code.gs` and `config.js` (colours follow the order: 1st blue, 2nd orange, 3rd purple, 4th pink) |
 | Time zone | `TIMEZONE` in both files (default `Asia/Kuala_Lumpur`) |
 | Estate name shown in the app | `ESTATE_NAME` in `config.js` |
+| Quick-pick reasons on the guard form | `REASONS` near the top of `js/app.js` |
 | How long logins last | `SESSION_HOURS` in `backend/Code.gs` |
 
 Changing a password logs out everyone who used the old one.

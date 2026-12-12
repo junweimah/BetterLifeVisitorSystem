@@ -37,6 +37,10 @@
     return dt.toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: y === Number(today.slice(0, 4)) ? undefined : 'numeric' });
   };
   const hm = (t) => String(t || '').slice(0, 5);
+  // Each street gets its own colour (st-0, st-1, …) so 8/7 and 8/6 are easy to tell apart.
+  const streetCls = (s) => 'st-' + Math.max(0, CFG.STREETS.indexOf(s)) % 4;
+  const streetTag = (s) => `<span class="street-tag ${streetCls(s)}">${esc(s)}</span>`;
+  const REASONS = ['Visiting family/friend', 'Delivery', 'Grab / taxi', 'Contractor / repair', 'Viewing house'];
 
   const ICON = {
     home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>',
@@ -114,7 +118,7 @@
     },
     seed() {
       const plates = ['WXY 1234', 'BMK 8821', 'VEA 302', 'JRT 5590', 'PKN 77', 'WB 4410 K', 'BPQ 6123', 'VDE 9001', 'AKC 318', 'WTU 2667'];
-      const notes = ['', '', '', 'Grab delivery', 'Contractor - aircond service', '', 'Family visit', '', 'Lalamove', ''];
+      const notes = ['Visiting family/friend', 'Delivery', 'Grab / taxi', 'Contractor - aircond service', 'Visiting family/friend', 'Delivery - Lalamove', 'Family visit', 'Grab / taxi', 'Viewing house', 'Delivery'];
       const out = [];
       const now = Date.now();
       let seq = 0;
@@ -146,6 +150,7 @@
       if (!acct) return { ok: false, code: 'AUTH', error: 'Please log in again.' };
       const user = { u, r: acct.role, name: acct.name };
       if (req.action === 'submit') {
+        if (!String(req.notes || '').trim()) return { ok: false, error: 'Please enter the note/reason for the visit.' };
         const now = new Date();
         const id = 'DEMO-' + now.getTime();
         const rec = {
@@ -301,7 +306,7 @@
   }
 
   function guardFormHtml() {
-    const streets = CFG.STREETS.map((s) => `<button type="button" role="radio" aria-checked="${form.street === s}" data-street="${esc(s)}"><small>STREET</small>${esc(s)}</button>`).join('');
+    const streets = CFG.STREETS.map((s) => `<button type="button" role="radio" class="${streetCls(s)}" aria-checked="${form.street === s}" data-street="${esc(s)}"><small>STREET</small>${esc(s)}</button>`).join('');
     return `
       <form id="visitForm" novalidate>
         <section class="field" id="fLicense">
@@ -333,10 +338,11 @@
           </div>
         </section>
 
-        <details class="notes" ${form.notes ? 'open' : ''}>
-          <summary>+ Add a note (optional)</summary>
-          <textarea id="notes" maxlength="300" placeholder="e.g. Grab delivery, contractor, family visit">${esc(form.notes)}</textarea>
-        </details>
+        <section class="field" id="fNotes">
+          <div class="field-head"><span class="step">5</span><h2>Note / Reason</h2><span class="req">Required</span></div>
+          <div class="reason-chips">${REASONS.map((r) => `<button type="button" class="reason-chip" data-reason="${esc(r)}" aria-pressed="${form.notes === r}">${esc(r)}</button>`).join('')}</div>
+          <textarea id="notes" class="notes-input" maxlength="300" rows="2" placeholder="Tap a reason above, or type it here">${esc(form.notes)}</textarea>
+        </section>
 
         <div class="submit-bar"><div class="inner">
           <button type="submit" class="btn primary block big" id="saveBtn">Save entry</button>
@@ -350,7 +356,7 @@
     const list = store.get('vs_recent', []).filter((r) => r.date === today);
     return `<section class="recent">
       <h3>Saved from this phone today · ${list.length}</h3>
-      ${list.length ? `<ul>${list.slice(0, 15).map((r) => `<li><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}</span><span class="h">No. ${esc(r.house)}, ${esc(r.street)}</span></li>`).join('')}</ul>`
+      ${list.length ? `<ul>${list.slice(0, 15).map((r) => `<li><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`).join('')}</ul>`
         : '<div class="empty">Nothing yet today.</div>'}
     </section>`;
   }
@@ -389,6 +395,7 @@
     if (!form.plate.trim()) m.push('plate number');
     if (!form.street) m.push('street');
     if (!form.house.trim()) m.push('house number');
+    if (!form.notes.trim()) m.push('note/reason');
     return m;
   }
 
@@ -397,6 +404,7 @@
     $('#fPlate').classList.toggle('done', !!form.plate.trim());
     $('#fStreet').classList.toggle('done', !!form.street);
     $('#fHouse').classList.toggle('done', !!form.house.trim());
+    $('#fNotes').classList.toggle('done', !!form.notes.trim());
     const m = missing();
     $('#hint').textContent = m.length ? 'Still needed: ' + m.join(', ') : 'Time is recorded automatically when you save.';
   }
@@ -452,14 +460,19 @@
       house.blur(); setTimeout(() => house.focus(), 30);
     };
 
-    $('#notes').oninput = (e) => { form.notes = e.target.value; };
+    const notes = $('#notes');
+    const markChips = () => $$('.reason-chip').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.reason === form.notes.trim())));
+    notes.oninput = () => { form.notes = notes.value; markChips(); paintStatus(); };
+    $$('.reason-chip').forEach((c) => c.onclick = () => {
+      form.notes = c.dataset.reason; notes.value = form.notes; markChips(); paintStatus();
+    });
 
     $('#visitForm').onsubmit = async (e) => {
       e.preventDefault();
       const m = missing();
       if (m.length) {
         toast('Please add: ' + m.join(', '), 'error');
-        const first = !form.license ? '#fLicense' : !form.plate.trim() ? '#fPlate' : !form.street ? '#fStreet' : '#fHouse';
+        const first = !form.license ? '#fLicense' : !form.plate.trim() ? '#fPlate' : !form.street ? '#fStreet' : !form.house.trim() ? '#fHouse' : '#fNotes';
         $(first).scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
@@ -491,7 +504,8 @@
       <h2>Visitor saved</h2>
       <div class="meta">${esc(prettyDate(r.date))}, ${esc(r.time)}</div>
       <div class="plate-big">${esc(r.plate)}</div>
-      <div class="meta">to No. ${esc(r.house)}, ${esc(r.street)}</div>
+      <div class="meta">to No. ${esc(r.house)} ${streetTag(r.street)}</div>
+      <div class="meta">${esc(r.notes)}</div>
       <button class="btn big" id="nextBtn">Next visitor</button>`;
     document.body.appendChild(el);
     const done = () => { el.remove(); route(); window.scrollTo(0, 0); };
@@ -561,7 +575,7 @@
         </select></div>
         <div><label class="lbl" for="fHouse">House no.</label><input class="input" id="fHouse" placeholder="Any" value="${esc(A.house)}" autocapitalize="characters" autocomplete="off"></div>
         <div><label class="lbl" for="fPlate">Plate</label><input class="input" id="fPlate" placeholder="Search plate" value="${esc(A.plate)}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></div>
-        <div><label class="lbl" for="fText">Note or guard</label><input class="input" id="fText" placeholder="e.g. Grab" value="${esc(A.text)}" autocomplete="off"></div>
+        <div><label class="lbl" for="fText">Note/Reason or guard</label><input class="input" id="fText" placeholder="e.g. Grab" value="${esc(A.text)}" autocomplete="off"></div>
       </div>
       <div class="filter-foot"><span class="count" id="rangeLabel"></span><button class="btn ghost sm" id="clearBtn">Clear filters</button></div>
     </section>`;
@@ -645,14 +659,14 @@
     const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0];
     const topHouse = top(houses);
     const repeat = Object.values(plates).filter((x) => x.n > 1).sort((a, b) => b.n - a.n);
-    const streetLine = CFG.STREETS.map((s) => `${esc(s)}: ${byStreet[s] || 0}`).join(' · ');
+    const streetLine = CFG.STREETS.map((s) => `${streetTag(s)} ${byStreet[s] || 0}`).join(' &nbsp;');
     $('#stats').innerHTML = `
       <div class="card stat"><div class="k">Visits</div><div class="v">${list.length}</div><div class="s">${streetLine}</div></div>
       <div class="card stat"><div class="k">Unique cars</div><div class="v">${Object.keys(plates).length}</div><div class="s">by plate number</div></div>
       <div class="card stat"><div class="k">Most visited</div><div class="v">${topHouse ? 'No. ' + esc(topHouse[0].split('|')[0]) : '—'}</div>
-        <div class="s">${topHouse ? `${esc(topHouse[0].split('|')[1])} · ${topHouse[1]} visit${topHouse[1] > 1 ? 's' : ''} · <button data-house="${esc(topHouse[0])}">filter</button>` : 'no visits'}</div></div>
+        <div class="s">${topHouse ? `${streetTag(topHouse[0].split('|')[1])} ${topHouse[1]} visit${topHouse[1] > 1 ? 's' : ''}` : 'no visits'}</div></div>
       <div class="card stat"><div class="k">Repeat cars</div><div class="v">${repeat.length}</div>
-        <div class="s">${repeat.length ? `Top: <button data-plate="${esc(repeat[0].plate)}">${esc(repeat[0].plate)}</button> (${repeat[0].n}×)` : 'none in this range'}</div></div>`;
+        <div class="s">${repeat.length ? `Top: <b>${esc(repeat[0].plate)}</b> (${repeat[0].n}×)` : 'none in this range'}</div></div>`;
   }
 
   function paintResults() {
@@ -671,16 +685,12 @@
     const pages = Math.ceil(list.length / PAGE_SIZE);
     A.page = Math.min(A.page, pages - 1);
     const rows = list.slice(A.page * PAGE_SIZE, (A.page + 1) * PAGE_SIZE);
-    const th = (key, label) => {
-      const on = A.sort.key === key;
-      return `<th><button data-sort="${key}">${label}<span class="arr">${on ? (A.sort.dir === 'asc' ? '▲' : '▼') : ''}</span></button></th>`;
-    };
     $('#results').innerHTML = `<table class="data">
-      <thead><tr>${th('ts', 'Date & time')}${th('plate', 'Plate')}${th('house', 'House')}<th>Photos</th>${th('by', 'Recorded by')}<th>Note</th></tr></thead>
+      <thead><tr><th>Date &amp; time</th><th>Plate</th><th>House</th><th>Photos</th><th>Recorded by</th><th>Note/Reason</th></tr></thead>
       <tbody>${rows.map((r) => `<tr>
         <td class="c-when"><div class="when"><b>${esc(prettyDate(r.date))}</b><span>${esc(r.time)}</span></div></td>
-        <td class="c-plate"><button class="plate-tag" data-plate="${esc(r.plate)}" title="Show all visits by this car">${esc(r.plate)}</button></td>
-        <td class="c-house"><button class="house-tag" data-house="${esc(r.house + '|' + r.street)}" title="Show all visits to this house">No. ${esc(r.house)} <small>${esc(r.street)}</small></button></td>
+        <td class="c-plate"><span class="plate-tag">${esc(r.plate)}</span></td>
+        <td class="c-house"><span class="house-no">No. ${esc(r.house)}</span> ${streetTag(r.street)}</td>
         <td class="c-photos">
           ${r.licensePhotoId ? `<button class="photo-btn" data-photo="${esc(r.licensePhotoId)}" data-kind="License" data-id="${esc(r.id)}">${ICON.id}License</button>` : '<span class="muted">—</span>'}
           ${r.platePhotoId ? `<button class="photo-btn" data-photo="${esc(r.platePhotoId)}" data-kind="Plate" data-id="${esc(r.id)}">${ICON.car}Plate</button>` : ''}
@@ -691,24 +701,11 @@
     $('#pager').innerHTML = pages > 1 ? `<button class="btn sm" id="prevPg" ${A.page === 0 ? 'disabled' : ''}>Previous</button>
       <span>Page ${A.page + 1} of ${pages}</span><button class="btn sm" id="nextPg" ${A.page >= pages - 1 ? 'disabled' : ''}>Next</button>` : '';
     if ($('#prevPg')) { $('#prevPg').onclick = () => { A.page--; paintResults(); $('.results').scrollIntoView(); }; $('#nextPg').onclick = () => { A.page++; paintResults(); $('.results').scrollIntoView(); }; }
-    $$('th [data-sort]').forEach((b) => b.onclick = () => {
-      const k = b.dataset.sort;
-      A.sort = { key: k, dir: A.sort.key === k && A.sort.dir === 'desc' ? 'asc' : (A.sort.key === k ? 'desc' : (k === 'ts' ? 'desc' : 'asc')) };
-      paintResults();
-    });
     bindTableClicks();
   }
 
+  // Only the photo buttons in the list are clickable.
   function bindTableClicks() {
-    $$('[data-plate]').forEach((b) => b.onclick = () => {
-      A.plate = b.dataset.plate; A.page = 0; $('#fPlate').value = A.plate; paintResults();
-      toast('Showing visits by ' + A.plate);
-    });
-    $$('[data-house]').forEach((b) => b.onclick = () => {
-      const [h, s] = b.dataset.house.split('|');
-      A.house = h; A.street = s; A.page = 0; $('#fHouse').value = h; $('#fStreet').value = s; paintResults();
-      toast(`Showing visits to No. ${h}, ${s}`);
-    });
     $$('[data-photo]').forEach((b) => b.onclick = () => {
       const r = A.records.find((x) => x.id === b.dataset.id);
       openPhoto(b.dataset.photo, b.dataset.kind, r);
@@ -720,7 +717,7 @@
     const el = document.createElement('div');
     el.className = 'viewer';
     el.innerHTML = `<div class="viewer-top">
-        <div class="title">${esc(kind)} · <b>${esc(r ? r.plate : '')}</b><span>${r ? `${esc(prettyDate(r.date))} ${esc(r.time)} · No. ${esc(r.house)}, ${esc(r.street)}` : ''}</span></div>
+        <div class="title">${esc(kind)} · <b>${esc(r ? r.plate : '')}</b><span>${r ? `${esc(prettyDate(r.date))} ${esc(r.time)} · No. ${esc(r.house)} ${streetTag(r.street)}` : ''}</span></div>
         <a class="icon-btn" id="dlPhoto" hidden download="${esc((r ? r.id : 'photo') + '_' + kind.toLowerCase())}.jpg">${ICON.download}</a>
         <button class="icon-btn" id="closeViewer" aria-label="Close">${ICON.close}</button>
       </div>
@@ -748,7 +745,7 @@
     if (!list.length) return toast('Nothing to export.');
     const driveLink = (id) => (!id || DEMO ? '' : 'https://drive.google.com/file/d/' + id + '/view');
     const cell = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const head = ['Date', 'Time', 'Street', 'House No', 'Plate No', 'Recorded By', 'Notes', 'License Photo', 'Plate Photo', 'ID'];
+    const head = ['Date', 'Time', 'Street', 'House No', 'Plate No', 'Recorded By', 'Note/Reason', 'License Photo', 'Plate Photo', 'ID'];
     const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, r.street, r.house, r.plate, r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.id].map(cell).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const [from, to] = rangeDates();
