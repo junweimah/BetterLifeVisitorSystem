@@ -3,9 +3,9 @@
 A phone-first visitor log for a gated and guarded neighbourhood.
 
 - **Guard** (on the guard-house phone) photographs the driver's license, types the car plate (plate photo is optional), taps the street (**8/7** or **8/6**), types the house number, gives a note/reason for the visit and saves. The date and time are stamped automatically by the server when the entry is saved.
-- **Admin** logs in to see every visit in a table, with filters by date range, street, house number, plate and note/reason. Each street has its own colour tag (8/7 blue, 8/6 orange). The admin page also shows summary counts and a CSV export, and you can view each photo.
+- **Admin** logs in to see every visit in a table, with filters by date range, time of day, street, house number, plate and note/reason. Each street has its own colour tag (8/7 blue, 8/6 orange), and each visit has a time-of-day tag (Midnight, Morning, Afternoon, Evening, Night). The admin page also shows summary counts and a CSV export, and you can view each photo.
 
-Phase 2 (residents pre-registering visitors) is not built yet.
+Planned next steps are in the [Roadmap](#roadmap).
 
 ---
 
@@ -41,8 +41,15 @@ Use the Google account the committee will own, ideally a shared committee Gmail 
 1. Go to <https://sheets.new> to create a new Google Sheet. Name it **Better Life Visitor Log**.
 2. In the sheet, open **Extensions → Apps Script**.
 3. Delete the sample code. Paste the whole of [`backend/Code.gs`](backend/Code.gs) and click **Save**.
-4. **Change the passwords** at the top of the file, in `USERS`. The defaults are `admin/admin` and `guard/guard`.
-5. In the toolbar's function menu, choose **`setup`** and click **Run**. Google will ask for permission: click *Review permissions*, pick your account, then *Advanced → Go to project (unsafe) → Allow*. Google shows this warning for every personal script. After it runs, the sheet has a **Visits** tab, and a Drive folder named **Better Life Visitor Photos** exists.
+4. In the toolbar's function menu, choose **`setup`** and click **Run**. Google will ask for permission: click *Review permissions*, pick your account, then *Advanced → Go to project (unsafe) → Allow*. Google shows this warning for every personal script. After it runs, the sheet has a **Visits** tab, and a Drive folder named **Better Life Visitor Photos** exists.
+5. **Set the passwords.** Click **Project Settings (⚙️)**, scroll to **Script properties**, click **Add script property**, and add these two:
+
+   | Property | Value |
+   |---|---|
+   | `ADMIN_PASSWORD` | the admin's password |
+   | `GUARD_PASSWORD` | the guard's password |
+
+   Click **Save script properties**. The passwords live only there, never in `Code.gs`, so they are not on GitHub. The usernames stay `admin` and `guard`.
 6. Click **Deploy → New deployment**. Click the gear icon, choose **Web app**, and set:
    - *Execute as*: **Me**
    - *Who has access*: **Anyone** (the script checks logins itself)
@@ -95,7 +102,16 @@ If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browse
 
 **Admin:**
 - Use the date chips (Today, Yesterday, 7 days, 30 days, This month, All time, Custom) to pick a range.
-- Filter by street, house number, plate (partial matches work, and spaces don't matter) and note/reason or guard.
+- Filter by street, time of day, house number, plate (partial matches work, and spaces don't matter) and note/reason or guard.
+- Each visit shows a time-of-day tag beside its time. The same period is saved in the sheet's **Period** column:
+
+  | Period | Hours |
+  |---|---|
+  | Midnight | 00:00 – 05:00 |
+  | Morning | 05:00 – 12:00 |
+  | Afternoon | 12:00 – 17:00 |
+  | Evening | 17:00 – 20:00 |
+  | Night | 20:00 – 24:00 |
 - Visits are listed newest first, with alternating row colours.
 - In the list, only the **License** and **Plate** buttons are clickable. They open that photo, which you can download from there.
 - **CSV** exports the filtered rows. The CSV includes Drive links to the photos, which open for anyone the Drive folder is shared with.
@@ -107,7 +123,9 @@ The Google Sheet is always available as a second view of the same data.
 
 | What | Where |
 |---|---|
-| Usernames and passwords | `USERS` in `backend/Code.gs` (redeploy after changing) |
+| Passwords | `ADMIN_PASSWORD` and `GUARD_PASSWORD` in Apps Script → Project Settings → Script properties (takes effect immediately, no redeploy) |
+| Usernames | `USERS` in `backend/Code.gs` |
+| Time-of-day periods | `PERIODS` in **both** `backend/Code.gs` and `js/app.js` |
 | Streets | `STREETS` in **both** `backend/Code.gs` and `config.js` (colours follow the order: 1st blue, 2nd orange, 3rd purple, 4th pink) |
 | Time zone | `TIMEZONE` in both files (default `Asia/Kuala_Lumpur`) |
 | Estate name shown in the app | `ESTATE_NAME` in `config.js` |
@@ -119,8 +137,16 @@ Changing a password logs out everyone who used the old one.
 ## Privacy notes
 
 - License photos are personal data under Malaysia's PDPA. Keep the Drive folder private and share it only with committee members who need it. Agree on how long photos are kept, and delete old ones from the Drive folder when that time is up.
-- Use strong passwords. `admin/admin` is only a placeholder.
-- Making this repo public is safe: it holds no passwords or keys. The `API_URL` is useless without a valid login.
+- Use strong passwords, and keep them only in **Script properties**, never in `Code.gs`.
+- This repo can be public. Anyone can read the code, but it holds no passwords, no photos and no visitor data. The secret that signs logins is also stored only in Script properties. The `API_URL` in `config.js` is useless without a valid login.
+
+## Roadmap
+
+**Phase 1 — Visitor recording (done).** The guard records each visitor: license photo, plate, street, house number and reason. The time is stamped automatically. The admin reviews, filters and exports the records.
+
+**Phase 2 — Residents pre-register visitors.** A resident records an expected visitor before they arrive (name, plate, date and the resident's house). When the car arrives, the guard types the plate. The app shows whether that visit was pre-registered, and the entry is linked to the resident's registration. Unregistered visitors are flagged for the guard to check with the resident before letting them in. This needs resident logins: one per house, or per resident.
+
+**Banned car plates — stop or alert at the gate.** The committee keeps a list of banned plates (plate, reason, date added), managed from the admin screen. When the guard types a plate that is on the list, the guard screen shows a clear red warning with the reason before the entry can be saved. The guard can then refuse entry, or save with a "flagged" mark. The admin is alerted, for example by email, and flagged entries appear in their own filter.
 
 ## Files
 

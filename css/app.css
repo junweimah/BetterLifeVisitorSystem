@@ -223,6 +223,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .chip[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; }
 .custom-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 .filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.filter-grid > :last-child { grid-column: 1 / -1; }
 .filter-grid .input, .filter-grid .select, .custom-range .input { height: 46px; font-size: 16px; }
 .filter-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 8px; }
 .filter-foot .count { font-size: 14px; color: var(--ink-2); }
@@ -249,6 +250,14 @@ table.data tbody tr:nth-child(even) { background: #eef3f1; }
 .when { white-space: nowrap; }
 .when b { display: block; font-weight: 600; }
 .when span { color: var(--ink-3); font-size: 13px; }
+
+/* Time-of-day tags: rounded pills, so they don't look like the square street tags */
+.period-tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .02em; line-height: 1; padding: 4px 8px; border-radius: 999px; white-space: nowrap; vertical-align: middle; margin-left: 4px; }
+.pd-midnight  { background: #2b2f4a; color: #e6e8ff; }
+.pd-morning   { background: #fff4c2; color: #6b5200; }
+.pd-afternoon { background: #dff5f1; color: #0b5e54; }
+.pd-evening   { background: #fbe3ee; color: #8c1d4f; }
+.pd-night     { background: #e3e6f2; color: #2f3a66; }
 .plate-tag { display: inline-block; font-family: var(--mono); font-weight: 700; letter-spacing: .05em; border: 1.5px solid var(--ink); border-radius: 6px; padding: 2px 8px; background: #fff; color: var(--ink); white-space: nowrap; }
 .house-no { font-weight: 700; white-space: nowrap; margin-right: 4px; }
 .c-house { white-space: nowrap; }
@@ -283,7 +292,8 @@ table.data tbody tr:nth-child(even) { background: #eef3f1; }
 }
 @media (min-width: 761px) {
   .stats { grid-template-columns: repeat(4, 1fr); }
-  .filter-grid { grid-template-columns: 160px 140px 1fr 1fr; }
+  .filter-grid { grid-template-columns: 140px 200px 110px 1fr 1fr; }
+  .filter-grid > :last-child { grid-column: auto; }
   .wrap.wide { padding: 20px 20px 40px; }
 }
 

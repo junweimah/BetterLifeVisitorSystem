@@ -41,6 +41,11 @@
   // Each street gets its own colour (st-0, st-1, …) so 8/7 and 8/6 are easy to tell apart.
   const streetCls = (s) => 'st-' + Math.max(0, CFG.STREETS.indexOf(s)) % 4;
   const streetTag = (s) => `<span class="street-tag ${streetCls(s)}">${esc(s)}</span>`;
+  // Time-of-day periods (same as PERIODS in backend/Code.gs), by starting hour.
+  const PERIODS = [['Midnight', 0], ['Morning', 5], ['Afternoon', 12], ['Evening', 17], ['Night', 20]];
+  const periodOf = (time) => { const h = Number(String(time || '').slice(0, 2)); let n = PERIODS[0][0]; PERIODS.forEach(([name, from]) => { if (h >= from) n = name; }); return n; };
+  const periodOfRec = (r) => r.period || periodOf(r.time);
+  const periodTag = (p) => `<span class="period-tag pd-${esc(p.toLowerCase())}">${esc(p)}</span>`;
   const REASONS = ['Visiting family / friends', 'Delivery', 'Grab / taxi', 'Contractor / repair', 'House Viewing'];
 
   const ICON = {
@@ -529,7 +534,7 @@
   const A = {
     tab: 'records',
     range: 'today', from: '', to: '',
-    street: '', house: '', plate: '', text: '',
+    street: '', house: '', plate: '', text: '', period: '',
     records: [], loaded: false, loading: false, truncated: false,
     sort: { key: 'ts', dir: 'desc' }, page: 0,
   };
@@ -586,7 +591,14 @@
         <div><label class="lbl" for="fStreet">Street</label><select class="select" id="fStreet">
           <option value="">All streets</option>${CFG.STREETS.map((s) => `<option value="${esc(s)}" ${A.street === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
         </select></div>
-        <div><label class="lbl" for="fHouse">House no.</label><input class="input" id="fHouse" placeholder="Any" value="${esc(A.house)}" autocapitalize="characters" autocomplete="off"></div>
+        <div><label class="lbl" for="fPeriod">Time of day</label><select class="select" id="fPeriod">
+          <option value="">Any time</option>${PERIODS.map(([p, from], i) => {
+            const to = i + 1 < PERIODS.length ? PERIODS[i + 1][1] : 24;
+            const hh = (h) => String(h).padStart(2, '0') + ':00';
+            return `<option value="${p}" ${A.period === p ? 'selected' : ''}>${p} (${hh(from)}–${hh(to)})</option>`;
+          }).join('')}
+        </select></div>
+        <div><label class="lbl" for="fHouse">House no.</label><input class="input" id="fHouse" placeholder="Any" value="${esc(A.house)}" inputmode="numeric" autocomplete="off"></div>
         <div><label class="lbl" for="fPlate">Plate</label><input class="input" id="fPlate" placeholder="Search plate" value="${esc(A.plate)}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></div>
         <div><label class="lbl" for="fText">Note/Reason or guard</label><input class="input" id="fText" placeholder="e.g. Grab" value="${esc(A.text)}" autocomplete="off"></div>
       </div>
@@ -611,14 +623,15 @@
     };
     $('#dFrom').onchange = onDate; $('#dTo').onchange = onDate;
     $('#fStreet').onchange = (e) => { A.street = e.target.value; A.page = 0; paintResults(); };
+    $('#fPeriod').onchange = (e) => { A.period = e.target.value; A.page = 0; paintResults(); };
     let tmr;
     const deb = (fn) => { clearTimeout(tmr); tmr = setTimeout(fn, 180); };
     $('#fHouse').oninput = (e) => { A.house = e.target.value; A.page = 0; deb(paintResults); };
     $('#fPlate').oninput = (e) => { A.plate = e.target.value; A.page = 0; deb(paintResults); };
     $('#fText').oninput = (e) => { A.text = e.target.value; A.page = 0; deb(paintResults); };
     $('#clearBtn').onclick = () => {
-      A.street = A.house = A.plate = A.text = ''; A.page = 0;
-      $('#fStreet').value = ''; $('#fHouse').value = ''; $('#fPlate').value = ''; $('#fText').value = '';
+      A.street = A.house = A.plate = A.text = A.period = ''; A.page = 0;
+      $('#fStreet').value = ''; $('#fHouse').value = ''; $('#fPlate').value = ''; $('#fText').value = ''; $('#fPeriod').value = '';
       paintResults();
     };
     $('#refreshBtn').onclick = () => load();
@@ -648,6 +661,7 @@
     const h = normHouse(A.house), p = normPlate(A.plate), t = A.text.trim().toLowerCase();
     return A.records.filter((r) =>
       (!A.street || r.street === A.street) &&
+      (!A.period || periodOfRec(r) === A.period) &&
       (!h || normHouse(r.house) === h) &&
       (!p || normPlate(r.plate).includes(p)) &&
       (!t || (r.notes || '').toLowerCase().includes(t) || (r.by || '').toLowerCase().includes(t)));
@@ -701,7 +715,7 @@
     $('#results').innerHTML = `<table class="data">
       <thead><tr><th>Date &amp; time</th><th>Plate</th><th>House</th><th>Photos</th><th>Recorded by</th><th>Note/Reason</th></tr></thead>
       <tbody>${rows.map((r) => `<tr>
-        <td class="c-when"><div class="when"><b>${esc(prettyDate(r.date))}</b><span>${esc(r.time)}</span></div></td>
+        <td class="c-when"><div class="when"><b>${esc(prettyDate(r.date))}</b><span>${esc(r.time)}</span> ${periodTag(periodOfRec(r))}</div></td>
         <td class="c-plate"><span class="plate-tag">${esc(r.plate)}</span></td>
         <td class="c-house"><span class="house-no">No. ${esc(r.house)}</span> ${streetTag(r.street)}</td>
         <td class="c-photos">
@@ -758,8 +772,8 @@
     if (!list.length) return toast('Nothing to export.');
     const driveLink = (id) => (!id || DEMO ? '' : 'https://drive.google.com/file/d/' + id + '/view');
     const cell = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const head = ['Date', 'Time', 'Street', 'House No', 'Plate No', 'Recorded By', 'Note/Reason', 'License Photo', 'Plate Photo', 'ID'];
-    const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, r.street, r.house, r.plate, r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.id].map(cell).join(',')));
+    const head = ['Date', 'Time', 'Period', 'Street', 'House No', 'Plate No', 'Recorded By', 'Note/Reason', 'License Photo', 'Plate Photo', 'ID'];
+    const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, periodOfRec(r), r.street, r.house, r.plate, r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.id].map(cell).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const [from, to] = rangeDates();
     const a = document.createElement('a');

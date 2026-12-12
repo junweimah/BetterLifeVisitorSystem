@@ -7,8 +7,10 @@
  *
  * SETUP (once): see README.md → "Backend setup".
  *   1. Paste this file into Extensions → Apps Script of a new Google Sheet.
- *   2. Change the passwords in USERS below.
- *   3. Run `setup` once from the editor and accept the permissions.
+ *   2. Run `setup` once from the editor and accept the permissions.
+ *   3. Set the passwords in Project Settings → Script properties:
+ *        ADMIN_PASSWORD and GUARD_PASSWORD
+ *      (kept there, not in this file, so they never end up on GitHub).
  *   4. Deploy → New deployment → Web app
  *        Execute as: Me    Who has access: Anyone
  *   5. Copy the Web app URL into config.js of the website.
@@ -19,10 +21,15 @@
 
 // ===== Settings you may change =============================================
 
-/** Login accounts. Change the passwords before going live. */
+/**
+ * Login accounts. The passwords are NOT in this file (it is public on GitHub).
+ * Set them in Apps Script → Project Settings (⚙️) → Script properties:
+ *   ADMIN_PASSWORD = …     GUARD_PASSWORD = …
+ * Changing a password there logs out everyone who used the old one.
+ */
 const USERS = {
-  admin: { password: 'admin', role: 'admin', name: 'Admin' },
-  guard: { password: 'guard', role: 'guard', name: 'Guard' },
+  admin: { role: 'admin', name: 'Admin', passwordProperty: 'ADMIN_PASSWORD' },
+  guard: { role: 'guard', name: 'Guard', passwordProperty: 'GUARD_PASSWORD' },
 };
 
 /** Streets the guard can pick from (must match config.js). */
@@ -43,8 +50,25 @@ const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 
 const HEADERS = [
   'ID', 'Timestamp', 'Date', 'Time', 'Street', 'House No', 'Plate No',
-  'License Photo ID', 'Plate Photo ID', 'Recorded By', 'Note/Reason', 'Device Time',
+  'License Photo ID', 'Plate Photo ID', 'Recorded By', 'Note/Reason', 'Device Time', 'Period',
 ];
+
+/** Time-of-day periods, by the hour they start (24-hour clock). */
+const PERIODS = [
+  { name: 'Midnight', from: 0 },   // 00:00 – 05:00
+  { name: 'Morning', from: 5 },    // 05:00 – 12:00
+  { name: 'Afternoon', from: 12 }, // 12:00 – 17:00
+  { name: 'Evening', from: 17 },   // 17:00 – 20:00
+  { name: 'Night', from: 20 },     // 20:00 – 24:00
+];
+
+/** "HH:mm:ss" → period name, e.g. "21:05:09" → "Night". */
+function periodOf_(time) {
+  const h = Number(String(time).slice(0, 2));
+  let name = PERIODS[0].name;
+  PERIODS.forEach((p) => { if (h >= p.from) name = p.name; });
+  return name;
+}
 const COL = HEADERS.reduce((m, h, i) => (m[h] = i, m), {});
 
 /** Run this once from the Apps Script editor. Safe to run again. */
@@ -63,7 +87,7 @@ function setup() {
   sheet.setFrozenRows(1);
   // Keep text columns as text so "012" or "8/7" are not turned into numbers/dates.
   sheet.getRange('A:A').setNumberFormat('@');
-  sheet.getRange('C:L').setNumberFormat('@');
+  sheet.getRange('C:M').setNumberFormat('@');
   sheet.getRange('B:B').setNumberFormat('yyyy-mm-dd hh:mm:ss');
 
   let folderId = props.getProperty('FOLDER_ID');
@@ -118,14 +142,18 @@ function doPost(e) {
 function login_(req) {
   const username = String(req.username || '').trim().toLowerCase();
   const acct = USERS[username];
-  if (!acct || String(req.password || '') !== acct.password) {
+  const pw = acct ? passwordOf_(acct) : '';
+  if (acct && !pw) {
+    return { ok: false, error: 'Login not set up: add ' + acct.passwordProperty + ' in Apps Script → Project Settings → Script properties.' };
+  }
+  if (!acct || String(req.password || '') !== pw) {
     Utilities.sleep(800); // slow down guessing
     return { ok: false, error: 'Wrong username or password.' };
   }
   const hours = SESSION_HOURS[acct.role] || 12;
   const exp = Date.now() + hours * 3600 * 1000;
   const user = { u: username, r: acct.role, name: acct.name };
-  const payload = { u: username, r: acct.role, exp: exp, v: pwVersion_(acct.password) };
+  const payload = { u: username, r: acct.role, exp: exp, v: pwVersion_(pw) };
   return { ok: true, token: sign_(payload), user: user, exp: exp };
 }
 
@@ -140,7 +168,8 @@ function verifyToken_(token) {
   const acct = USERS[p.u];
   if (!acct || acct.role !== p.r) return null;
   if (p.exp < Date.now()) return null;
-  if (p.v !== pwVersion_(acct.password)) return null; // password changed → old logins end
+  const pw = passwordOf_(acct);
+  if (!pw || p.v !== pwVersion_(pw)) return null; // password changed → old logins end
   return { u: p.u, r: p.r, name: acct.name };
 }
 
@@ -153,6 +182,10 @@ function hmac_(text) {
   const secret = PropertiesService.getScriptProperties().getProperty('SECRET');
   if (!secret) throw new Error('Backend not set up. Run setup() in the Apps Script editor.');
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(text, secret));
+}
+
+function passwordOf_(acct) {
+  return PropertiesService.getScriptProperties().getProperty(acct.passwordProperty) || '';
 }
 
 function pwVersion_(pw) {
@@ -193,12 +226,13 @@ function submit_(req, user) {
 
   const date = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
   const time = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
-  const row = [id, now, date, time, street, house, plate, licenseId, plateId, user.u, notes, deviceTime];
+  const row = [id, now, date, time, street, house, plate, licenseId, plateId, user.u, notes, deviceTime, periodOf_(time)];
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     const sheet = sheet_();
+    ensureHeaders_(sheet);
     const r = sheet.getLastRow() + 1;
     if (r > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 500);
     const range = sheet.getRange(r, 1, 1, row.length);
@@ -224,7 +258,7 @@ function today_() {
   const d = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   const recs = readRecords_(d, d, 300).map((r) => ({
     id: r.id, ts: r.ts, date: r.date, time: r.time, street: r.street,
-    house: r.house, plate: r.plate, by: r.by, notes: r.notes,
+    house: r.house, plate: r.plate, by: r.by, notes: r.notes, period: r.period,
   }));
   return { ok: true, records: recs };
 }
@@ -284,6 +318,7 @@ function toRecord_(v) {
     ts: ts,
     date: date,
     time: time,
+    period: periodOf_(time),
     street: streetText_(v[COL['Street']]),
     house: String(v[COL['House No']]),
     plate: String(v[COL['Plate No']]),
@@ -325,6 +360,7 @@ function streetText_(cell) {
  */
 function repairRows() {
   const sheet = sheet_();
+  ensureHeaders_(sheet);
   const last = sheet.getLastRow();
   if (last < 2) return;
   const range = sheet.getRange(2, 1, last - 1, HEADERS.length);
@@ -336,6 +372,7 @@ function repairRows() {
     out[COL['Time']] = r.time;
     out[COL['Street']] = r.street;
     out[COL['House No']] = r.house;
+    out[COL['Period']] = r.period;
     return out;
   });
   range.setNumberFormats(fixed.map(() => HEADERS.map((h) => (h === 'Timestamp' ? 'yyyy-mm-dd hh:mm:ss' : '@'))));
@@ -460,6 +497,12 @@ function prop_(key) {
   const v = PropertiesService.getScriptProperties().getProperty(key);
   if (!v) throw new Error('Backend not set up. Run setup() in the Apps Script editor.');
   return v;
+}
+
+/** Adds any new column headings (e.g. "Period") to a sheet made by an older version. */
+function ensureHeaders_(sheet) {
+  if (sheet.getRange(1, HEADERS.length).getValue() === HEADERS[HEADERS.length - 1]) return;
+  sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold');
 }
 
 function sheet_() {
