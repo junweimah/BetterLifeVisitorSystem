@@ -20,7 +20,8 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
   };
   const normPlate = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
-  const cleanPlate = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z ]/g, '').replace(/\s+/g, ' ').trimStart();
+  // Plates are letters and digits only: no spaces (e.g. WXY1234).
+  const cleanPlate = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
   const normHouse = (s) => String(s || '').toUpperCase().replace(/\s+/g, '');
 
   const fmtYmd = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -128,7 +129,7 @@
       return r;
     },
     seed() {
-      const plates = ['WXY 1234', 'BMK 8821', 'VEA 302', 'JRT 5590', 'PKN 77', 'WB 4410 K', 'BPQ 6123', 'VDE 9001', 'AKC 318', 'WTU 2667'];
+      const plates = ['WXY1234', 'BMK8821', 'VEA302', 'JRT5590', 'PKN77', 'WB4410K', 'BPQ6123', 'VDE9001', 'AKC318', 'WTU2667'];
       const notes = ['Visiting family / friends', 'Delivery', 'Grab / taxi', 'Contractor - aircond service', 'Visiting family / friends', 'Delivery - Lalamove', 'Family visit', 'Grab / taxi', 'House Viewing', 'Delivery'];
       const out = [];
       const now = Date.now();
@@ -476,7 +477,7 @@
 
         <section class="field" id="fPlate">
           <div class="field-head"><span class="step">2</span><h2>Car plate number</h2><span class="req">Required</span></div>
-          <input class="plate-input" id="plate" placeholder="WXY 1234" maxlength="15" value="${esc(form.plate)}"
+          <input class="plate-input" id="plate" placeholder="WXY1234" maxlength="12" value="${esc(form.plate)}"
             autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-label="Car plate number">
           <div class="mini-capture" id="plateCap"></div>
         </section>
@@ -619,7 +620,8 @@
 
     const plate = $('#plate');
     plate.oninput = () => {
-      const pos = plate.selectionStart;
+      // Spaces and symbols are removed as they are typed; keep the cursor in place.
+      const pos = cleanPlate(plate.value.slice(0, plate.selectionStart || 0)).length;
       const v = cleanPlate(plate.value);
       if (v !== plate.value) { plate.value = v; try { plate.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } }
       form.plate = v; paintStatus();

@@ -208,7 +208,7 @@ function submit_(req, user) {
   if (!house) throw new Error('Please enter the house number.');
   if (house.length > 2) throw new Error('House number can be at most 2 digits.');
 
-  const plate = String(req.plate || '').toUpperCase().replace(/[^0-9A-Z ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 15);
+  const plate = String(req.plate || '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12); // no spaces
   if (!plate) throw new Error('Please enter the car plate number.');
 
   if (!req.licensePhoto) throw new Error("Please take a photo of the driver's license.");

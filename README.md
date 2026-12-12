@@ -98,7 +98,7 @@ If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browse
 
 ## Using it
 
-**Guard:** tap the license box to take the photo → type the plate → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. The house number takes digits only, up to 2 digits. The bottom of the screen lists today's entries from all devices, so the guard can check them. It doesn't show photos.
+**Guard:** tap the license box to take the photo → type the plate (no spaces, e.g. `WXY1234`) → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. The house number takes digits only, up to 2 digits. The bottom of the screen lists today's entries from all devices, so the guard can check them. It doesn't show photos.
 
 **Admin:**
 - Use the date chips (Today, Yesterday, 7 days, 30 days, This month, All time, Custom) to pick a range.
@@ -164,6 +164,12 @@ Changing a password logs out everyone who used the old one.
 **Phase 2 — Residents pre-register visitors.** A resident records an expected visitor before they arrive (name, plate, date and the resident's house). When the car arrives, the guard types the plate. The app shows whether that visit was pre-registered, and the entry is linked to the resident's registration. Unregistered visitors are flagged for the guard to check with the resident before letting them in. This needs resident logins: one per house, or per resident.
 
 **Banned car plates — stop or alert at the gate.** The committee keeps a list of banned plates (plate, reason, date added), managed from the admin screen. When the guard types a plate that is on the list, the guard screen shows a clear red warning with the reason before the entry can be saved. The guard can then refuse entry, or save with a "flagged" mark. The admin is alerted, for example by email, and flagged entries appear in their own filter.
+
+**Suspicious vehicles — flag and warn the guard.** This builds on the banned-plate check, with two ways a plate becomes "suspicious":
+- **Marked by the committee.** The admin marks a vehicle as suspicious, with a note (for example "seen loitering, ask for resident confirmation"). The car isn't banned, but it gets a closer look.
+- **Spotted automatically.** The system studies past visits and flags patterns, such as a plate that regularly comes in at odd hours (often in the Midnight or Night periods), visits many different houses, or turns up far more often than usual. Each flag says why, for example "4 visits between 00:00 and 05:00 in the last 14 days", and the admin can confirm or dismiss it.
+
+When the guard types a suspicious plate, an amber **Suspicious** warning shows the reason before saving. Unlike a banned plate, entry is still allowed. The guard checks with the resident first, and the entry is saved with the flag, so the admin can filter suspicious visits and review them.
 
 ## Files
 
