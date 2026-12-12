@@ -186,7 +186,7 @@ function submit_(req, user) {
   const id = Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
              Utilities.getUuid().replace(/-/g, '').slice(0, 5).toUpperCase();
 
-  const folder = DriveApp.getFolderById(prop_('FOLDER_ID'));
+  const folder = monthFolder_(now); // e.g. Better Life Visitor Photos / 2026 / Dec
   const licenseId = savePhoto_(folder, req.licensePhoto, id + '_license.jpg');
   const plateId = req.platePhoto ? savePhoto_(folder, req.platePhoto, id + '_plate.jpg') : '';
 
@@ -250,11 +250,8 @@ function photo_(req) {
   const id = String(req.id || '');
   if (!/^[A-Za-z0-9_\-]{10,}$/.test(id)) throw new Error('Invalid photo.');
   const file = DriveApp.getFileById(id);
-  const folderId = prop_('FOLDER_ID');
-  const parents = file.getParents();
-  let inFolder = false;
-  while (parents.hasNext()) { if (parents.next().getId() === folderId) { inFolder = true; break; } }
-  if (!inFolder) throw new Error('Photo not found.');
+  // Photos live in <root>/<year>/<month>; older ones may sit in <root> itself.
+  if (!insideFolder_(file, prop_('FOLDER_ID'), 2)) throw new Error('Photo not found.');
   const blob = file.getBlob();
   return {
     ok: true,
@@ -343,6 +340,84 @@ function repairRows() {
   range.setNumberFormats(fixed.map(() => HEADERS.map((h) => (h === 'Timestamp' ? 'yyyy-mm-dd hh:mm:ss' : '@'))));
   range.setValues(fixed);
   Logger.log('Repaired ' + fixed.length + ' rows.');
+}
+
+/**
+ * The Drive folder for photos taken on `date`: <root>/<yyyy>/<MMM>, for
+ * example "Better Life Visitor Photos/2026/Dec". Creates the year and month
+ * folders the first time they are needed, and remembers their IDs.
+ */
+function monthFolder_(date) {
+  const year = Utilities.formatDate(date, TIMEZONE, 'yyyy');
+  const month = MONTHS[Number(Utilities.formatDate(date, TIMEZONE, 'M')) - 1];
+  const key = 'FOLDER_' + year + '_' + month;
+  const props = PropertiesService.getScriptProperties();
+
+  const known = usableFolder_(props.getProperty(key));
+  if (known) return known;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000); // stops two guards creating the same folder at once
+  try {
+    const again = usableFolder_(props.getProperty(key));
+    if (again) return again;
+    const root = DriveApp.getFolderById(prop_('FOLDER_ID'));
+    const folder = childFolder_(childFolder_(root, year), month);
+    props.setProperty(key, folder.getId());
+    return folder;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function usableFolder_(id) {
+  if (!id) return null;
+  try {
+    const f = DriveApp.getFolderById(id);
+    return f.isTrashed() ? null : f;
+  } catch (e) {
+    return null;
+  }
+}
+
+function childFolder_(parent, name) {
+  const it = parent.getFoldersByName(name);
+  while (it.hasNext()) {
+    const f = it.next();
+    if (!f.isTrashed()) return f;
+  }
+  return parent.createFolder(name);
+}
+
+/** True if `item` is inside folder `rootId`, up to `depth` extra levels down. */
+function insideFolder_(item, rootId, depth) {
+  const parents = item.getParents();
+  while (parents.hasNext()) {
+    const p = parents.next();
+    if (p.getId() === rootId) return true;
+    if (depth > 0 && insideFolder_(p, rootId, depth - 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * Optional: run once from the editor to move photos saved before the
+ * year/month folders existed into the right folders.
+ */
+function organizePhotos() {
+  const root = DriveApp.getFolderById(prop_('FOLDER_ID'));
+  const files = root.getFiles();
+  let moved = 0;
+  while (files.hasNext()) {
+    const f = files.next();
+    const m = /^(\d{4})(\d{2})(\d{2})-/.exec(f.getName()); // names start with yyyyMMdd-
+    const date = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12) : f.getDateCreated();
+    f.moveTo(monthFolder_(date));
+    moved++;
+  }
+  Logger.log('Moved ' + moved + ' photos into year/month folders.');
 }
 
 function savePhoto_(folder, dataUrl, name) {

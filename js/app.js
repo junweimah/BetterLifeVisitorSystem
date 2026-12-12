@@ -302,7 +302,6 @@
   // ---------- Guard form ----------
   const blankForm = () => ({ license: null, platePhoto: null, plate: '', street: '', house: '', notes: '' });
   let form = blankForm();
-  let houseAlpha = false;
 
   function renderGuard() {
     document.title = 'New visitor · Visitor Log';
@@ -339,9 +338,8 @@
         <section class="field" id="fHouse">
           <div class="field-head"><span class="step">4</span><h2>House number</h2><span class="req">Required</span></div>
           <div class="house-row">
-            <input class="input" id="house" maxlength="10" value="${esc(form.house)}" inputmode="${houseAlpha ? 'text' : 'numeric'}"
-              autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="e.g. 12" aria-label="House number">
-            <button type="button" class="kbd-toggle" id="kbdToggle" title="Switch keyboard">${houseAlpha ? '123' : 'ABC'}</button>
+            <input class="input" id="house" maxlength="6" value="${esc(form.house)}" inputmode="numeric" pattern="[0-9]*"
+              autocomplete="off" enterkeyhint="done" placeholder="e.g. 12" aria-label="House number">
           </div>
         </section>
 
@@ -353,7 +351,6 @@
 
         <div class="submit-bar"><div class="inner">
           <button type="submit" class="btn primary block big" id="saveBtn">Save entry</button>
-          <div class="hint" id="hint"></div>
         </div></div>
       </form>`;
   }
@@ -430,8 +427,6 @@
     $('#fStreet').classList.toggle('done', !!form.street);
     $('#fHouse').classList.toggle('done', !!form.house.trim());
     $('#fNotes').classList.toggle('done', !!form.notes.trim());
-    const m = missing();
-    $('#hint').textContent = m.length ? 'Still needed: ' + m.join(', ') : 'Time is recorded automatically when you save.';
   }
 
   function bindGuardForm() {
@@ -473,17 +468,11 @@
 
     const house = $('#house');
     house.oninput = () => {
-      const v = house.value.toUpperCase().replace(/[^0-9A-Z\-\/ ]/g, '');
+      const v = house.value.replace(/[^0-9]/g, ''); // house numbers are digits only
       if (v !== house.value) house.value = v;
       form.house = v; paintStatus();
     };
     house.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); house.blur(); } };
-    $('#kbdToggle').onclick = () => {
-      houseAlpha = !houseAlpha;
-      house.setAttribute('inputmode', houseAlpha ? 'text' : 'numeric');
-      $('#kbdToggle').textContent = houseAlpha ? '123' : 'ABC';
-      house.blur(); setTimeout(() => house.focus(), 30);
-    };
 
     const notes = $('#notes');
     const markChips = () => $$('.reason-chip').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.reason === form.notes.trim())));
