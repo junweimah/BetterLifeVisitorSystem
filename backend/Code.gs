@@ -1,0 +1,295 @@
+/**
+ * Better Life Visitor System — backend (Google Apps Script)
+ * ---------------------------------------------------------
+ * Stores visits in a Google Sheet and photos as JPEG files in a private
+ * Google Drive folder. The GitHub Pages front end talks to this script
+ * through its Web App URL.
+ *
+ * SETUP (once): see README.md → "Backend setup".
+ *   1. Paste this file into Extensions → Apps Script of a new Google Sheet.
+ *   2. Change the passwords in USERS below.
+ *   3. Run `setup` once from the editor and accept the permissions.
+ *   4. Deploy → New deployment → Web app
+ *        Execute as: Me    Who has access: Anyone
+ *   5. Copy the Web app URL into config.js of the website.
+ *
+ * Whenever you edit this file, use Deploy → Manage deployments → Edit →
+ * Version: "New version" so the live URL picks up the change.
+ */
+
+// ===== Settings you may change =============================================
+
+/** Login accounts. Change the passwords before going live. */
+const USERS = {
+  admin: { password: 'admin', role: 'admin', name: 'Admin' },
+  guard: { password: 'guard', role: 'guard', name: 'Guard' },
+};
+
+/** Streets the guard can pick from (must match config.js). */
+const STREETS = ['8/7', '8/6'];
+
+/** Time zone used for the recorded date and time. */
+const TIMEZONE = 'Asia/Kuala_Lumpur';
+
+/** How long a login lasts, in hours. Guards stay signed in on the guard phone. */
+const SESSION_HOURS = { admin: 12, guard: 24 * 30 };
+
+// ===== Internals ===========================================================
+
+const SHEET_NAME = 'Visits';
+const PHOTO_FOLDER_NAME = 'Better Life Visitor Photos';
+const MAX_LIST_ROWS = 5000;
+const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
+
+const HEADERS = [
+  'ID', 'Timestamp', 'Date', 'Time', 'Street', 'House No', 'Plate No',
+  'License Photo ID', 'Plate Photo ID', 'Recorded By', 'Notes', 'Device Time',
+];
+const COL = HEADERS.reduce((m, h, i) => (m[h] = i, m), {});
+
+/** Run this once from the Apps Script editor. Safe to run again. */
+function setup() {
+  const props = PropertiesService.getScriptProperties();
+
+  let ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss && props.getProperty('SHEET_ID')) ss = SpreadsheetApp.openById(props.getProperty('SHEET_ID'));
+  if (!ss) ss = SpreadsheetApp.create('Better Life Visitor Log');
+  ss.setSpreadsheetTimeZone(TIMEZONE);
+  props.setProperty('SHEET_ID', ss.getId());
+
+  let sheet = ss.getSheetByName(SHEET_NAME);
+  if (!sheet) sheet = ss.insertSheet(SHEET_NAME);
+  sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  // Keep text columns as text so "012" or "8/7" are not turned into numbers/dates.
+  sheet.getRange('A:A').setNumberFormat('@');
+  sheet.getRange('C:L').setNumberFormat('@');
+  sheet.getRange('B:B').setNumberFormat('yyyy-mm-dd hh:mm:ss');
+
+  let folderId = props.getProperty('FOLDER_ID');
+  let folder = null;
+  if (folderId) { try { folder = DriveApp.getFolderById(folderId); } catch (e) { folder = null; } }
+  if (!folder) {
+    folder = DriveApp.createFolder(PHOTO_FOLDER_NAME);
+    props.setProperty('FOLDER_ID', folder.getId());
+  }
+
+  if (!props.getProperty('SECRET')) {
+    props.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid());
+  }
+
+  Logger.log('Sheet:  ' + ss.getUrl());
+  Logger.log('Photos: ' + folder.getUrl());
+  Logger.log('Setup complete. Now Deploy → New deployment → Web app.');
+}
+
+function doGet() {
+  return json_({ ok: true, service: 'better-life-visitor-system', time: new Date().toISOString() });
+}
+
+function doPost(e) {
+  let req;
+  try {
+    req = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return json_({ ok: false, error: 'Bad request.' });
+  }
+  try {
+    if (req.action === 'login') return json_(login_(req));
+
+    const user = verifyToken_(req.token);
+    if (!user) return json_({ ok: false, code: 'AUTH', error: 'Your session has ended. Please log in again.' });
+
+    switch (req.action) {
+      case 'me':     return json_({ ok: true, user: user });
+      case 'submit': return json_(submit_(req, user));
+      case 'list':   requireAdmin_(user); return json_(list_(req));
+      case 'photo':  requireAdmin_(user); return json_(photo_(req));
+      default:       return json_({ ok: false, error: 'Unknown action.' });
+    }
+  } catch (err) {
+    return json_({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+// ----- Auth ----------------------------------------------------------------
+
+function login_(req) {
+  const username = String(req.username || '').trim().toLowerCase();
+  const acct = USERS[username];
+  if (!acct || String(req.password || '') !== acct.password) {
+    Utilities.sleep(800); // slow down guessing
+    return { ok: false, error: 'Wrong username or password.' };
+  }
+  const hours = SESSION_HOURS[acct.role] || 12;
+  const exp = Date.now() + hours * 3600 * 1000;
+  const user = { u: username, r: acct.role, name: acct.name };
+  const payload = { u: username, r: acct.role, exp: exp, v: pwVersion_(acct.password) };
+  return { ok: true, token: sign_(payload), user: user, exp: exp };
+}
+
+function verifyToken_(token) {
+  if (!token || typeof token !== 'string' || token.indexOf('.') < 0) return null;
+  const parts = token.split('.');
+  const body = parts[0], sig = parts[1];
+  if (sig !== hmac_(body)) return null;
+  let p;
+  try { p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(body)).getDataAsString()); }
+  catch (e) { return null; }
+  const acct = USERS[p.u];
+  if (!acct || acct.role !== p.r) return null;
+  if (p.exp < Date.now()) return null;
+  if (p.v !== pwVersion_(acct.password)) return null; // password changed → old logins end
+  return { u: p.u, r: p.r, name: acct.name };
+}
+
+function sign_(payload) {
+  const body = Utilities.base64EncodeWebSafe(JSON.stringify(payload));
+  return body + '.' + hmac_(body);
+}
+
+function hmac_(text) {
+  const secret = PropertiesService.getScriptProperties().getProperty('SECRET');
+  if (!secret) throw new Error('Backend not set up. Run setup() in the Apps Script editor.');
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(text, secret));
+}
+
+function pwVersion_(pw) {
+  return Utilities.base64EncodeWebSafe(
+    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, pw)).slice(0, 10);
+}
+
+function requireAdmin_(user) {
+  if (user.r !== 'admin') throw new Error('Only the admin can do this.');
+}
+
+// ----- Actions -------------------------------------------------------------
+
+function submit_(req, user) {
+  const street = String(req.street || '').trim();
+  if (STREETS.indexOf(street) < 0) throw new Error('Please choose the street.');
+
+  const house = String(req.house || '').toUpperCase().replace(/[^0-9A-Z\-\/ ]/g, '').trim().slice(0, 10);
+  if (!house) throw new Error('Please enter the house number.');
+
+  const plate = String(req.plate || '').toUpperCase().replace(/[^0-9A-Z ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 15);
+  if (!plate) throw new Error('Please enter the car plate number.');
+
+  if (!req.licensePhoto) throw new Error("Please take a photo of the driver's license.");
+
+  const notes = safeText_(req.notes, 300);
+  const deviceTime = safeText_(req.deviceTime, 40);
+
+  const now = new Date();
+  const id = Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
+             Utilities.getUuid().replace(/-/g, '').slice(0, 5).toUpperCase();
+
+  const folder = DriveApp.getFolderById(prop_('FOLDER_ID'));
+  const licenseId = savePhoto_(folder, req.licensePhoto, id + '_license.jpg');
+  const plateId = req.platePhoto ? savePhoto_(folder, req.platePhoto, id + '_plate.jpg') : '';
+
+  const date = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const time = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
+  const row = [id, now, date, time, street, house, plate, licenseId, plateId, user.u, notes, deviceTime];
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    sheet_().appendRow(row);
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, record: toRecord_(row) };
+}
+
+function list_(req) {
+  const from = isYmd_(req.from) ? req.from : '0000-00-00';
+  const to = isYmd_(req.to) ? req.to : '9999-99-99';
+  const sheet = sheet_();
+  const last = sheet.getLastRow();
+  if (last < 2) return { ok: true, records: [], truncated: false };
+
+  const values = sheet.getRange(2, 1, last - 1, HEADERS.length).getValues();
+  const out = [];
+  for (let i = values.length - 1; i >= 0; i--) { // newest rows are at the bottom
+    const v = values[i];
+    if (!v[COL['ID']]) continue;
+    const d = String(v[COL['Date']]);
+    if (d < from || d > to) continue;
+    out.push(toRecord_(v));
+    if (out.length >= MAX_LIST_ROWS) break;
+  }
+  out.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0));
+  return { ok: true, records: out, truncated: out.length >= MAX_LIST_ROWS };
+}
+
+function photo_(req) {
+  const id = String(req.id || '');
+  if (!/^[A-Za-z0-9_\-]{10,}$/.test(id)) throw new Error('Invalid photo.');
+  const file = DriveApp.getFileById(id);
+  const folderId = prop_('FOLDER_ID');
+  const parents = file.getParents();
+  let inFolder = false;
+  while (parents.hasNext()) { if (parents.next().getId() === folderId) { inFolder = true; break; } }
+  if (!inFolder) throw new Error('Photo not found.');
+  const blob = file.getBlob();
+  return {
+    ok: true,
+    dataUrl: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()),
+    url: file.getUrl(),
+  };
+}
+
+// ----- Helpers -------------------------------------------------------------
+
+function toRecord_(v) {
+  const ts = v[COL['Timestamp']] instanceof Date ? v[COL['Timestamp']].toISOString() : String(v[COL['Timestamp']]);
+  return {
+    id: String(v[COL['ID']]),
+    ts: ts,
+    date: String(v[COL['Date']]),
+    time: String(v[COL['Time']]),
+    street: String(v[COL['Street']]),
+    house: String(v[COL['House No']]),
+    plate: String(v[COL['Plate No']]),
+    licensePhotoId: String(v[COL['License Photo ID']] || ''),
+    platePhotoId: String(v[COL['Plate Photo ID']] || ''),
+    by: String(v[COL['Recorded By']] || ''),
+    notes: String(v[COL['Notes']] || ''),
+  };
+}
+
+function savePhoto_(folder, dataUrl, name) {
+  const m = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+\/=]+)$/.exec(String(dataUrl));
+  if (!m) throw new Error('Photo format not supported.');
+  const bytes = Utilities.base64Decode(m[2]);
+  if (bytes.length > MAX_PHOTO_BYTES) throw new Error('Photo is too large.');
+  const type = m[1] === 'jpg' ? 'jpeg' : m[1];
+  const file = folder.createFile(Utilities.newBlob(bytes, 'image/' + type, name));
+  return file.getId();
+}
+
+function safeText_(s, max) {
+  let t = String(s == null ? '' : s).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+  if (/^[=+\-@]/.test(t)) t = "'" + t; // never let text become a spreadsheet formula
+  return t;
+}
+
+function isYmd_(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
+
+function prop_(key) {
+  const v = PropertiesService.getScriptProperties().getProperty(key);
+  if (!v) throw new Error('Backend not set up. Run setup() in the Apps Script editor.');
+  return v;
+}
+
+function sheet_() {
+  const ss = SpreadsheetApp.openById(prop_('SHEET_ID'));
+  const sh = ss.getSheetByName(SHEET_NAME);
+  if (!sh) throw new Error('Sheet "' + SHEET_NAME + '" is missing. Run setup() again.');
+  return sh;
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}

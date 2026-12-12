@@ -1,0 +1,764 @@
+/* Better Life Visitor System — front end (no build step, no libraries). */
+(() => {
+  'use strict';
+
+  const CFG = Object.assign({
+    API_URL: '', ESTATE_NAME: 'Better Life', STREETS: ['8/7', '8/6'], TIMEZONE: 'Asia/Kuala_Lumpur',
+  }, window.APP_CONFIG || {});
+  const DEMO = !String(CFG.API_URL || '').trim();
+  const TZ = CFG.TIMEZONE;
+  const PAGE_SIZE = 50;
+
+  // ---------- small utilities ----------
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
+  };
+  const normPlate = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const cleanPlate = (s) => String(s || '').toUpperCase().replace(/[^0-9A-Z ]/g, '').replace(/\s+/g, ' ').trimStart();
+  const normHouse = (s) => String(s || '').toUpperCase().replace(/\s+/g, '');
+
+  const fmtYmd = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const fmtHms = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const ymd = (d) => fmtYmd.format(d);
+  const hms = (d) => fmtHms.format(d);
+  const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+  const prettyDate = (s) => {
+    const today = ymd(new Date());
+    if (s === today) return 'Today';
+    if (s === addDays(today, -1)) return 'Yesterday';
+    const [y, m, d] = s.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: y === Number(today.slice(0, 4)) ? undefined : 'numeric' });
+  };
+  const hm = (t) => String(t || '').slice(0, 5);
+
+  const ICON = {
+    home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>',
+    camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h2l1.6-2h5.8l1.6 2h2A2.5 2.5 0 0 1 21 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.8"/></svg>',
+    id: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.6-1.4 1.7-2 3-2s2.4.6 3 2"/><path d="M15 10h3M15 13h3"/></svg>',
+    car: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16V11l2-5h10l2 5v5"/><path d="M3 16h18v3H3z"/><circle cx="7.5" cy="13" r=".5"/><circle cx="16.5" cy="13" r=".5"/></svg>',
+    logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  };
+
+  // ---------- toast ----------
+  let toastTimer = null;
+  function toast(msg, kind) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.className = 'toast' + (kind === 'error' ? ' error' : '');
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 6000 : 2500);
+  }
+
+  // ---------- session ----------
+  let session = store.get('vs_session', null);
+  if (session && session.exp && session.exp < Date.now()) session = null;
+  function setSession(s) { session = s; if (s) store.set('vs_session', s); else store.del('vs_session'); }
+
+  // ---------- API ----------
+  class AuthError extends Error {}
+
+  async function api(action, payload) {
+    const body = Object.assign({ action, token: session && session.token }, payload || {});
+    let data;
+    if (DEMO) {
+      data = await Demo.call(body);
+    } else {
+      let res;
+      try {
+        res = await fetch(CFG.API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // avoids a CORS preflight with Apps Script
+          body: JSON.stringify(body),
+          redirect: 'follow',
+        });
+      } catch (e) {
+        throw new Error('No connection. Check the phone has internet and try again.');
+      }
+      try { data = await res.json(); } catch (e) { throw new Error('The server gave an unexpected reply. Check API_URL in config.js.'); }
+    }
+    if (!data.ok) {
+      if (data.code === 'AUTH') throw new AuthError(data.error || 'Please log in again.');
+      throw new Error(data.error || 'Something went wrong.');
+    }
+    return data;
+  }
+
+  function handleError(err) {
+    if (err instanceof AuthError) {
+      setSession(null);
+      renderLogin(err.message);
+      return;
+    }
+    toast(err.message || String(err), 'error');
+  }
+
+  // ---------- Demo backend (localStorage) ----------
+  const Demo = {
+    users: { admin: { password: 'admin', role: 'admin', name: 'Admin' }, guard: { password: 'guard', role: 'guard', name: 'Guard' } },
+    records() {
+      let r = store.get('vs_demo_records', null);
+      if (!r) { r = this.seed(); store.set('vs_demo_records', r); }
+      return r;
+    },
+    seed() {
+      const plates = ['WXY 1234', 'BMK 8821', 'VEA 302', 'JRT 5590', 'PKN 77', 'WB 4410 K', 'BPQ 6123', 'VDE 9001', 'AKC 318', 'WTU 2667'];
+      const notes = ['', '', '', 'Grab delivery', 'Contractor - aircond service', '', 'Family visit', '', 'Lalamove', ''];
+      const out = [];
+      const now = Date.now();
+      let seq = 0;
+      for (let i = 1; i < 47; i++) {
+        const t = new Date(now - (i * 5.3 + (i % 3)) * 3600 * 1000);
+        const hour = Number(hms(t).slice(0, 2));
+        if (hour < 7 || hour > 22) continue;
+        const p = plates[(i * 7) % plates.length];
+        const id = 'DEMO-' + (++seq);
+        out.push({
+          id, ts: t.toISOString(), date: ymd(t), time: hms(t),
+          street: CFG.STREETS[i % CFG.STREETS.length], house: String([12, 3, 27, 8, 15, 21, 5, 30][(i * 3) % 8]),
+          plate: p, licensePhotoId: 'seed:' + id, platePhotoId: i % 4 === 0 ? 'seedplate:' + p : '',
+          by: 'guard', notes: notes[i % notes.length],
+        });
+      }
+      return out;
+    },
+    async call(req) {
+      await sleep(250 + Math.random() * 250);
+      if (req.action === 'login') {
+        const u = String(req.username || '').trim().toLowerCase();
+        const acct = this.users[u];
+        if (!acct || acct.password !== req.password) return { ok: false, error: 'Wrong username or password.' };
+        return { ok: true, token: 'demo.' + u, user: { u, r: acct.role, name: acct.name }, exp: Date.now() + 7 * 864e5 };
+      }
+      const u = String(req.token || '').split('.')[1];
+      const acct = this.users[u];
+      if (!acct) return { ok: false, code: 'AUTH', error: 'Please log in again.' };
+      const user = { u, r: acct.role, name: acct.name };
+      if (req.action === 'submit') {
+        const now = new Date();
+        const id = 'DEMO-' + now.getTime();
+        const rec = {
+          id, ts: now.toISOString(), date: ymd(now), time: hms(now), street: req.street,
+          house: String(req.house || '').toUpperCase(), plate: cleanPlate(req.plate).trim(),
+          licensePhotoId: 'local:' + id + ':lic', platePhotoId: req.platePhoto ? 'local:' + id + ':plate' : '',
+          by: u, notes: req.notes || '',
+        };
+        store.set('vs_demo_photo_' + rec.licensePhotoId, req.licensePhoto);
+        if (req.platePhoto && !store.set('vs_demo_photo_' + rec.platePhotoId, req.platePhoto)) rec.platePhotoId = '';
+        const all = this.records(); all.push(rec);
+        if (!store.set('vs_demo_records', all)) return { ok: false, error: 'Demo storage on this device is full. Clear site data to reset.' };
+        return { ok: true, record: rec };
+      }
+      if (user.r !== 'admin') return { ok: false, error: 'Only the admin can do this.' };
+      if (req.action === 'list') {
+        const from = req.from || '0000', to = req.to || '9999';
+        const recs = this.records().filter((r) => r.date >= from && r.date <= to).sort((a, b) => (a.ts < b.ts ? 1 : -1));
+        return { ok: true, records: recs, truncated: false };
+      }
+      if (req.action === 'photo') {
+        const id = String(req.id);
+        if (id.startsWith('seed:')) return { ok: true, dataUrl: demoLicense(id) };
+        if (id.startsWith('seedplate:')) return { ok: true, dataUrl: demoPlate(id.slice(10)) };
+        const d = store.get('vs_demo_photo_' + id, null);
+        return d ? { ok: true, dataUrl: d } : { ok: false, error: 'Photo not found.' };
+      }
+      return { ok: false, error: 'Unknown action.' };
+    },
+  };
+
+  function demoLicense(seed) {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 404;
+    const g = c.getContext('2d');
+    g.fillStyle = '#dfe9f3'; g.fillRect(0, 0, 640, 404);
+    g.fillStyle = '#2f5d8a'; g.fillRect(0, 0, 640, 64);
+    g.fillStyle = '#fff'; g.font = 'bold 26px system-ui, sans-serif'; g.fillText('SAMPLE DRIVING LICENCE (DEMO)', 24, 42);
+    g.fillStyle = '#b9c7d6'; g.fillRect(28, 96, 150, 190);
+    g.fillStyle = '#8ea3b8'; g.beginPath(); g.arc(103, 165, 42, 0, Math.PI * 2); g.fill(); g.fillRect(48, 220, 110, 66);
+    g.fillStyle = '#1d2b3a'; g.font = '20px system-ui, sans-serif';
+    ['Name: DEMO VISITOR', 'ID: 000000-00-0000', 'Class: D', 'Valid to: 01/01/2030', 'Ref: ' + seed.slice(-6)].forEach((t, i) => g.fillText(t, 210, 120 + i * 36));
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+  function demoPlate(p) {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 300;
+    const g = c.getContext('2d');
+    g.fillStyle = '#6b7780'; g.fillRect(0, 0, 640, 300);
+    g.fillStyle = '#111'; g.fillRect(110, 100, 420, 100);
+    g.fillStyle = '#fff'; g.font = 'bold 60px ui-monospace, monospace'; g.textAlign = 'center'; g.fillText(p, 320, 172);
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+
+  // ---------- image compression ----------
+  async function compressImage(file, maxDim = 1600, quality = 0.72) {
+    let src, w, h;
+    try {
+      src = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      w = src.width; h = src.height;
+    } catch (e) {
+      src = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Could not read the photo. Please try again.'));
+        img.src = URL.createObjectURL(file);
+      });
+      w = src.naturalWidth; h = src.naturalHeight;
+    }
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const cw = Math.round(w * scale), ch = Math.round(h * scale);
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cw, ch);
+    g.drawImage(src, 0, 0, cw, ch);
+    if (src.close) src.close();
+    return c.toDataURL('image/jpeg', quality);
+  }
+
+  // ---------- shell ----------
+  const app = $('#app');
+
+  function header(sub) {
+    const u = session && session.user;
+    return `
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">${ICON.home}</div>
+          <div class="brand-text"><strong>${esc(CFG.ESTATE_NAME)} · Visitor Log</strong><span>${esc(sub)}</span></div>
+        </div>
+        ${u ? `<span class="who">${esc(u.name)}</span><button class="icon-btn" id="logoutBtn" aria-label="Log out">${ICON.logout}</button>` : ''}
+      </header>
+      ${DEMO ? '<div class="demo-banner"><b>Demo mode</b> — data stays on this device. Set API_URL in config.js to go live.</div>' : ''}`;
+  }
+
+  function bindLogout() {
+    const b = $('#logoutBtn');
+    if (b) b.onclick = () => {
+      if (!confirm('Log out?')) return;
+      setSession(null); renderLogin();
+    };
+  }
+
+  function route() {
+    if (!session) return renderLogin();
+    if (session.user.r === 'admin') return renderAdmin();
+    return renderGuard();
+  }
+
+  // ---------- Login ----------
+  function renderLogin(message) {
+    document.title = 'Log in · Visitor Log';
+    app.innerHTML = `
+      <div class="login">
+        <form class="card login-card" id="loginForm" autocomplete="on">
+          <div class="login-logo">${ICON.home}</div>
+          <h1>${esc(CFG.ESTATE_NAME)} Visitor Log</h1>
+          <p class="sub">Guards record visitors. Admin reviews them.</p>
+          ${message ? `<div class="error">${esc(message)}</div>` : ''}
+          ${DEMO ? '<div class="error" style="background:#fff6e5;color:#7a3d00">Demo mode. Try <b>guard / guard</b> or <b>admin / admin</b>.</div>' : ''}
+          <div class="stack">
+            <div><label class="lbl" for="u">Username</label>
+              <input class="input" id="u" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+            <div><label class="lbl" for="p">Password</label>
+              <input class="input" id="p" name="password" type="password" autocomplete="current-password" required></div>
+            <button class="btn primary block big" type="submit" id="loginBtn">Log in</button>
+          </div>
+        </form>
+      </div>`;
+    const form = $('#loginForm');
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('#loginBtn');
+      btn.disabled = true; btn.textContent = 'Logging in…';
+      try {
+        const res = await api('login', { username: $('#u').value, password: $('#p').value });
+        setSession({ token: res.token, user: res.user, exp: res.exp });
+        route();
+      } catch (err) {
+        renderLogin(err.message);
+      }
+    };
+  }
+
+  // ---------- Guard form ----------
+  const blankForm = () => ({ license: null, platePhoto: null, plate: '', street: '', house: '', notes: '' });
+  let form = blankForm();
+  let houseAlpha = false;
+
+  function renderGuard() {
+    document.title = 'New visitor · Visitor Log';
+    app.innerHTML = header('Record a visitor') + `<main class="wrap">${guardFormHtml()}${recentHtml()}</main>`;
+    bindLogout();
+    bindGuardForm();
+  }
+
+  function guardFormHtml() {
+    const streets = CFG.STREETS.map((s) => `<button type="button" role="radio" aria-checked="${form.street === s}" data-street="${esc(s)}"><small>STREET</small>${esc(s)}</button>`).join('');
+    return `
+      <form id="visitForm" novalidate>
+        <section class="field" id="fLicense">
+          <div class="field-head"><span class="step">1</span><h2>Driver's license</h2><span class="req">Required</span></div>
+          <label class="capture" id="licTile">
+            <input type="file" accept="image/*" capture="environment" id="licInput" aria-label="Take photo of driver's license">
+            <div id="licView"></div>
+          </label>
+        </section>
+
+        <section class="field" id="fPlate">
+          <div class="field-head"><span class="step">2</span><h2>Car plate number</h2><span class="req">Required</span></div>
+          <input class="plate-input" id="plate" placeholder="WXY 1234" maxlength="15" value="${esc(form.plate)}"
+            autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-label="Car plate number">
+          <div class="mini-capture" id="plateCap"></div>
+        </section>
+
+        <section class="field" id="fStreet">
+          <div class="field-head"><span class="step">3</span><h2>Street</h2><span class="req">Required</span></div>
+          <div class="seg" role="radiogroup" aria-label="Street">${streets}</div>
+        </section>
+
+        <section class="field" id="fHouse">
+          <div class="field-head"><span class="step">4</span><h2>House number</h2><span class="req">Required</span></div>
+          <div class="house-row">
+            <input class="input" id="house" maxlength="10" value="${esc(form.house)}" inputmode="${houseAlpha ? 'text' : 'numeric'}"
+              autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="e.g. 12" aria-label="House number">
+            <button type="button" class="kbd-toggle" id="kbdToggle" title="Switch keyboard">${houseAlpha ? '123' : 'ABC'}</button>
+          </div>
+        </section>
+
+        <details class="notes" ${form.notes ? 'open' : ''}>
+          <summary>+ Add a note (optional)</summary>
+          <textarea id="notes" maxlength="300" placeholder="e.g. Grab delivery, contractor, family visit">${esc(form.notes)}</textarea>
+        </details>
+
+        <div class="submit-bar"><div class="inner">
+          <button type="submit" class="btn primary block big" id="saveBtn">Save entry</button>
+          <div class="hint" id="hint"></div>
+        </div></div>
+      </form>`;
+  }
+
+  function recentHtml() {
+    const today = ymd(new Date());
+    const list = store.get('vs_recent', []).filter((r) => r.date === today);
+    return `<section class="recent">
+      <h3>Saved from this phone today · ${list.length}</h3>
+      ${list.length ? `<ul>${list.slice(0, 15).map((r) => `<li><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}</span><span class="h">No. ${esc(r.house)}, ${esc(r.street)}</span></li>`).join('')}</ul>`
+        : '<div class="empty">Nothing yet today.</div>'}
+    </section>`;
+  }
+
+  function paintLicense() {
+    const tile = $('#licTile'), view = $('#licView');
+    if (form.license) {
+      tile.classList.add('has-img');
+      view.innerHTML = `<img src="${form.license}" alt="Driver's license photo"><span class="retake">${ICON.camera} Retake</span>`;
+    } else {
+      tile.classList.remove('has-img');
+      view.innerHTML = `<div class="capture-empty">${ICON.id}<strong>Tap to photograph the license</strong><small>Hold the card flat and fill the frame</small></div>`;
+    }
+  }
+
+  function paintPlatePhoto() {
+    const box = $('#plateCap');
+    box.innerHTML = form.platePhoto
+      ? `<img class="mini-thumb" src="${form.platePhoto}" alt="Plate photo"><span class="muted" style="flex:1;font-size:14px">Plate photo added</span><button type="button" class="link-btn" id="rmPlate">Remove</button>`
+      : `<label class="btn sm">${ICON.camera} Add plate photo (optional)<input type="file" accept="image/*" capture="environment" id="plateInput"></label>`;
+    const rm = $('#rmPlate');
+    if (rm) rm.onclick = () => { form.platePhoto = null; paintPlatePhoto(); };
+    const inp = $('#plateInput');
+    if (inp) inp.onchange = async () => {
+      const f = inp.files && inp.files[0];
+      if (!f) return;
+      box.innerHTML = '<span class="muted">Processing photo…</span>';
+      try { form.platePhoto = await compressImage(f, 1280, 0.7); } catch (e) { toast(e.message, 'error'); }
+      paintPlatePhoto();
+    };
+  }
+
+  function missing() {
+    const m = [];
+    if (!form.license) m.push('license photo');
+    if (!form.plate.trim()) m.push('plate number');
+    if (!form.street) m.push('street');
+    if (!form.house.trim()) m.push('house number');
+    return m;
+  }
+
+  function paintStatus() {
+    $('#fLicense').classList.toggle('done', !!form.license);
+    $('#fPlate').classList.toggle('done', !!form.plate.trim());
+    $('#fStreet').classList.toggle('done', !!form.street);
+    $('#fHouse').classList.toggle('done', !!form.house.trim());
+    const m = missing();
+    $('#hint').textContent = m.length ? 'Still needed: ' + m.join(', ') : 'Time is recorded automatically when you save.';
+  }
+
+  function bindGuardForm() {
+    paintLicense();
+    paintPlatePhoto();
+    paintStatus();
+
+    const licInput = $('#licInput');
+    licInput.onchange = async () => {
+      const f = licInput.files && licInput.files[0];
+      if (!f) return;
+      const tile = $('#licTile');
+      const busy = document.createElement('div'); busy.className = 'busy'; busy.textContent = 'Processing photo…';
+      tile.appendChild(busy);
+      try { form.license = await compressImage(f); } catch (e) { toast(e.message, 'error'); }
+      licInput.value = '';
+      busy.remove();
+      paintLicense(); paintStatus();
+      if (form.license && !form.plate) setTimeout(() => $('#plate').focus(), 50);
+    };
+
+    const plate = $('#plate');
+    plate.oninput = () => {
+      const pos = plate.selectionStart;
+      const v = cleanPlate(plate.value);
+      if (v !== plate.value) { plate.value = v; try { plate.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } }
+      form.plate = v; paintStatus();
+    };
+    plate.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); plate.blur(); } };
+
+    $$('.seg [data-street]').forEach((b) => {
+      b.onclick = () => {
+        form.street = b.dataset.street;
+        $$('.seg [data-street]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+        paintStatus();
+        if (!form.house) $('#house').focus();
+      };
+    });
+
+    const house = $('#house');
+    house.oninput = () => {
+      const v = house.value.toUpperCase().replace(/[^0-9A-Z\-\/ ]/g, '');
+      if (v !== house.value) house.value = v;
+      form.house = v; paintStatus();
+    };
+    house.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); house.blur(); } };
+    $('#kbdToggle').onclick = () => {
+      houseAlpha = !houseAlpha;
+      house.setAttribute('inputmode', houseAlpha ? 'text' : 'numeric');
+      $('#kbdToggle').textContent = houseAlpha ? '123' : 'ABC';
+      house.blur(); setTimeout(() => house.focus(), 30);
+    };
+
+    $('#notes').oninput = (e) => { form.notes = e.target.value; };
+
+    $('#visitForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const m = missing();
+      if (m.length) {
+        toast('Please add: ' + m.join(', '), 'error');
+        const first = !form.license ? '#fLicense' : !form.plate.trim() ? '#fPlate' : !form.street ? '#fStreet' : '#fHouse';
+        $(first).scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const btn = $('#saveBtn');
+      btn.disabled = true; btn.textContent = 'Saving…';
+      try {
+        const res = await api('submit', {
+          street: form.street, house: form.house.trim(), plate: form.plate.trim(), notes: form.notes.trim(),
+          licensePhoto: form.license, platePhoto: form.platePhoto || '', deviceTime: new Date().toISOString(),
+        });
+        const r = res.record;
+        const recent = store.get('vs_recent', []).filter((x) => x.date === r.date);
+        recent.unshift({ date: r.date, time: r.time, plate: r.plate, house: r.house, street: r.street });
+        store.set('vs_recent', recent.slice(0, 50));
+        form = blankForm();
+        showSaved(r);
+      } catch (err) {
+        btn.disabled = false; btn.textContent = 'Save entry';
+        handleError(err);
+      }
+    };
+  }
+
+  function showSaved(r) {
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `
+      <div class="tick">${ICON.check}</div>
+      <h2>Visitor saved</h2>
+      <div class="meta">${esc(prettyDate(r.date))}, ${esc(r.time)}</div>
+      <div class="plate-big">${esc(r.plate)}</div>
+      <div class="meta">to No. ${esc(r.house)}, ${esc(r.street)}</div>
+      <button class="btn big" id="nextBtn">Next visitor</button>`;
+    document.body.appendChild(el);
+    const done = () => { el.remove(); route(); window.scrollTo(0, 0); };
+    $('#nextBtn', el).onclick = done;
+    $('#nextBtn', el).focus();
+  }
+
+  // ---------- Admin ----------
+  const A = {
+    tab: 'records',
+    range: 'today', from: '', to: '',
+    street: '', house: '', plate: '', text: '',
+    records: [], loaded: false, loading: false, truncated: false,
+    sort: { key: 'ts', dir: 'desc' }, page: 0,
+  };
+
+  function rangeDates() {
+    const today = ymd(new Date());
+    switch (A.range) {
+      case 'today': return [today, today];
+      case 'yesterday': { const y = addDays(today, -1); return [y, y]; }
+      case '7d': return [addDays(today, -6), today];
+      case '30d': return [addDays(today, -29), today];
+      case 'month': return [today.slice(0, 8) + '01', today];
+      case 'all': return ['', ''];
+      default: return [A.from || today, A.to || today];
+    }
+  }
+
+  function renderAdmin() {
+    document.title = 'Records · Visitor Log';
+    app.innerHTML = header('Admin') + `
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="records" aria-selected="${A.tab === 'records'}">Records</button>
+        <button role="tab" data-tab="new" aria-selected="${A.tab === 'new'}">New entry</button>
+      </nav>
+      <div id="tabBody"></div>`;
+    bindLogout();
+    $$('.tabs [data-tab]').forEach((b) => b.onclick = () => { A.tab = b.dataset.tab; renderAdmin(); });
+    if (A.tab === 'new') {
+      $('#tabBody').innerHTML = `<main class="wrap">${guardFormHtml()}${recentHtml()}</main>`;
+      bindGuardForm();
+      return;
+    }
+    $('#tabBody').innerHTML = `<main class="wrap wide">${filtersHtml()}<section class="stats" id="stats"></section>
+      <section class="card results"><div class="results-head"><h2 id="resTitle">Visits</h2><div class="actions">
+        <button class="btn sm" id="csvBtn">${ICON.download}<span>CSV</span></button>
+        <button class="btn sm" id="refreshBtn" aria-label="Refresh">${ICON.refresh}</button>
+      </div></div><div id="results"></div><div id="pager"></div></section></main>`;
+    bindFilters();
+    if (!A.loaded) load(); else paintResults();
+  }
+
+  function filtersHtml() {
+    const chips = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['month', 'This month'], ['all', 'All time'], ['custom', 'Custom']]
+      .map(([k, l]) => `<button class="chip" data-range="${k}" aria-pressed="${A.range === k}">${l}</button>`).join('');
+    const [f, t] = rangeDates();
+    return `<section class="card filters">
+      <div class="chips" role="group" aria-label="Date range">${chips}</div>
+      <div class="custom-range" id="customRange" ${A.range === 'custom' ? '' : 'hidden'}>
+        <div><label class="lbl" for="dFrom">From</label><input class="input" type="date" id="dFrom" value="${esc(f)}"></div>
+        <div><label class="lbl" for="dTo">To</label><input class="input" type="date" id="dTo" value="${esc(t)}"></div>
+      </div>
+      <div class="filter-grid">
+        <div><label class="lbl" for="fStreet">Street</label><select class="select" id="fStreet">
+          <option value="">All streets</option>${CFG.STREETS.map((s) => `<option value="${esc(s)}" ${A.street === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+        </select></div>
+        <div><label class="lbl" for="fHouse">House no.</label><input class="input" id="fHouse" placeholder="Any" value="${esc(A.house)}" autocapitalize="characters" autocomplete="off"></div>
+        <div><label class="lbl" for="fPlate">Plate</label><input class="input" id="fPlate" placeholder="Search plate" value="${esc(A.plate)}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+        <div><label class="lbl" for="fText">Note or guard</label><input class="input" id="fText" placeholder="e.g. Grab" value="${esc(A.text)}" autocomplete="off"></div>
+      </div>
+      <div class="filter-foot"><span class="count" id="rangeLabel"></span><button class="btn ghost sm" id="clearBtn">Clear filters</button></div>
+    </section>`;
+  }
+
+  function bindFilters() {
+    $$('.chip[data-range]').forEach((b) => b.onclick = () => {
+      const prev = rangeDates();
+      A.range = b.dataset.range;
+      if (A.range === 'custom') { A.from = prev[0] || ymd(new Date()); A.to = prev[1] || ymd(new Date()); }
+      $$('.chip[data-range]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $('#customRange').hidden = A.range !== 'custom';
+      if (A.range === 'custom') { $('#dFrom').value = A.from; $('#dTo').value = A.to; }
+      load();
+    });
+    const onDate = () => {
+      A.from = $('#dFrom').value; A.to = $('#dTo').value;
+      if (A.from && A.to && A.from > A.to) { [A.from, A.to] = [A.to, A.from]; $('#dFrom').value = A.from; $('#dTo').value = A.to; }
+      load();
+    };
+    $('#dFrom').onchange = onDate; $('#dTo').onchange = onDate;
+    $('#fStreet').onchange = (e) => { A.street = e.target.value; A.page = 0; paintResults(); };
+    let tmr;
+    const deb = (fn) => { clearTimeout(tmr); tmr = setTimeout(fn, 180); };
+    $('#fHouse').oninput = (e) => { A.house = e.target.value; A.page = 0; deb(paintResults); };
+    $('#fPlate').oninput = (e) => { A.plate = e.target.value; A.page = 0; deb(paintResults); };
+    $('#fText').oninput = (e) => { A.text = e.target.value; A.page = 0; deb(paintResults); };
+    $('#clearBtn').onclick = () => {
+      A.street = A.house = A.plate = A.text = ''; A.page = 0;
+      $('#fStreet').value = ''; $('#fHouse').value = ''; $('#fPlate').value = ''; $('#fText').value = '';
+      paintResults();
+    };
+    $('#refreshBtn').onclick = () => load();
+    $('#csvBtn').onclick = exportCsv;
+  }
+
+  async function load() {
+    const [from, to] = rangeDates();
+    A.loading = true; A.page = 0;
+    $('#results').innerHTML = '<div class="loading"><div class="spinner"></div>Loading visits…</div>';
+    $('#pager').innerHTML = '';
+    try {
+      const res = await api('list', { from, to });
+      A.records = res.records || []; A.truncated = !!res.truncated; A.loaded = true;
+    } catch (err) {
+      A.loading = false;
+      if (err instanceof AuthError) return handleError(err);
+      $('#results').innerHTML = `<div class="empty-state"><strong>Could not load visits</strong>${esc(err.message)}<div style="margin-top:12px"><button class="btn sm" id="retryBtn">Try again</button></div></div>`;
+      $('#retryBtn').onclick = load;
+      return;
+    }
+    A.loading = false;
+    paintResults();
+  }
+
+  function filtered() {
+    const h = normHouse(A.house), p = normPlate(A.plate), t = A.text.trim().toLowerCase();
+    return A.records.filter((r) =>
+      (!A.street || r.street === A.street) &&
+      (!h || normHouse(r.house) === h) &&
+      (!p || normPlate(r.plate).includes(p)) &&
+      (!t || (r.notes || '').toLowerCase().includes(t) || (r.by || '').toLowerCase().includes(t)));
+  }
+
+  function sorted(list) {
+    const { key, dir } = A.sort;
+    const val = (r) => key === 'house' ? (r.street + ' ' + String(r.house).padStart(6, '0')) : String(r[key] || '');
+    const m = dir === 'asc' ? 1 : -1;
+    return list.slice().sort((a, b) => { const x = val(a), y = val(b); return x < y ? -m : x > y ? m : (a.ts < b.ts ? 1 : -1); });
+  }
+
+  function paintStats(list) {
+    const byStreet = {};
+    CFG.STREETS.forEach((s) => byStreet[s] = 0);
+    const houses = {}, plates = {};
+    list.forEach((r) => {
+      byStreet[r.street] = (byStreet[r.street] || 0) + 1;
+      const hk = r.house + '|' + r.street; houses[hk] = (houses[hk] || 0) + 1;
+      const pk = normPlate(r.plate); if (!plates[pk]) plates[pk] = { n: 0, plate: r.plate }; plates[pk].n++;
+    });
+    const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1])[0];
+    const topHouse = top(houses);
+    const repeat = Object.values(plates).filter((x) => x.n > 1).sort((a, b) => b.n - a.n);
+    const streetLine = CFG.STREETS.map((s) => `${esc(s)}: ${byStreet[s] || 0}`).join(' · ');
+    $('#stats').innerHTML = `
+      <div class="card stat"><div class="k">Visits</div><div class="v">${list.length}</div><div class="s">${streetLine}</div></div>
+      <div class="card stat"><div class="k">Unique cars</div><div class="v">${Object.keys(plates).length}</div><div class="s">by plate number</div></div>
+      <div class="card stat"><div class="k">Most visited</div><div class="v">${topHouse ? 'No. ' + esc(topHouse[0].split('|')[0]) : '—'}</div>
+        <div class="s">${topHouse ? `${esc(topHouse[0].split('|')[1])} · ${topHouse[1]} visit${topHouse[1] > 1 ? 's' : ''} · <button data-house="${esc(topHouse[0])}">filter</button>` : 'no visits'}</div></div>
+      <div class="card stat"><div class="k">Repeat cars</div><div class="v">${repeat.length}</div>
+        <div class="s">${repeat.length ? `Top: <button data-plate="${esc(repeat[0].plate)}">${esc(repeat[0].plate)}</button> (${repeat[0].n}×)` : 'none in this range'}</div></div>`;
+  }
+
+  function paintResults() {
+    if (!$('#results')) return;
+    const [from, to] = rangeDates();
+    $('#rangeLabel').textContent = A.range === 'all' ? 'All dates' : (from === to ? prettyDate(from) : `${prettyDate(from)} – ${prettyDate(to)}`);
+    const list = sorted(filtered());
+    paintStats(list);
+    $('#resTitle').textContent = `${list.length} visit${list.length === 1 ? '' : 's'}` + (A.truncated ? ' (latest 5,000 only)' : '');
+    if (!list.length) {
+      $('#results').innerHTML = `<div class="empty-state"><strong>No visits found</strong>${A.records.length ? 'Try clearing some filters.' : 'Nothing was recorded in this date range.'}</div>`;
+      $('#pager').innerHTML = '';
+      bindTableClicks();
+      return;
+    }
+    const pages = Math.ceil(list.length / PAGE_SIZE);
+    A.page = Math.min(A.page, pages - 1);
+    const rows = list.slice(A.page * PAGE_SIZE, (A.page + 1) * PAGE_SIZE);
+    const th = (key, label) => {
+      const on = A.sort.key === key;
+      return `<th><button data-sort="${key}">${label}<span class="arr">${on ? (A.sort.dir === 'asc' ? '▲' : '▼') : ''}</span></button></th>`;
+    };
+    $('#results').innerHTML = `<table class="data">
+      <thead><tr>${th('ts', 'Date & time')}${th('plate', 'Plate')}${th('house', 'House')}<th>Photos</th>${th('by', 'Recorded by')}<th>Note</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td class="c-when"><div class="when"><b>${esc(prettyDate(r.date))}</b><span>${esc(r.time)}</span></div></td>
+        <td class="c-plate"><button class="plate-tag" data-plate="${esc(r.plate)}" title="Show all visits by this car">${esc(r.plate)}</button></td>
+        <td class="c-house"><button class="house-tag" data-house="${esc(r.house + '|' + r.street)}" title="Show all visits to this house">No. ${esc(r.house)} <small>${esc(r.street)}</small></button></td>
+        <td class="c-photos">
+          ${r.licensePhotoId ? `<button class="photo-btn" data-photo="${esc(r.licensePhotoId)}" data-kind="License" data-id="${esc(r.id)}">${ICON.id}License</button>` : '<span class="muted">—</span>'}
+          ${r.platePhotoId ? `<button class="photo-btn" data-photo="${esc(r.platePhotoId)}" data-kind="Plate" data-id="${esc(r.id)}">${ICON.car}Plate</button>` : ''}
+        </td>
+        <td class="c-by">${esc(r.by)}</td>
+        <td class="c-notes notes-cell">${esc(r.notes)}</td>
+      </tr>`).join('')}</tbody></table>`;
+    $('#pager').innerHTML = pages > 1 ? `<button class="btn sm" id="prevPg" ${A.page === 0 ? 'disabled' : ''}>Previous</button>
+      <span>Page ${A.page + 1} of ${pages}</span><button class="btn sm" id="nextPg" ${A.page >= pages - 1 ? 'disabled' : ''}>Next</button>` : '';
+    if ($('#prevPg')) { $('#prevPg').onclick = () => { A.page--; paintResults(); $('.results').scrollIntoView(); }; $('#nextPg').onclick = () => { A.page++; paintResults(); $('.results').scrollIntoView(); }; }
+    $$('th [data-sort]').forEach((b) => b.onclick = () => {
+      const k = b.dataset.sort;
+      A.sort = { key: k, dir: A.sort.key === k && A.sort.dir === 'desc' ? 'asc' : (A.sort.key === k ? 'desc' : (k === 'ts' ? 'desc' : 'asc')) };
+      paintResults();
+    });
+    bindTableClicks();
+  }
+
+  function bindTableClicks() {
+    $$('[data-plate]').forEach((b) => b.onclick = () => {
+      A.plate = b.dataset.plate; A.page = 0; $('#fPlate').value = A.plate; paintResults();
+      toast('Showing visits by ' + A.plate);
+    });
+    $$('[data-house]').forEach((b) => b.onclick = () => {
+      const [h, s] = b.dataset.house.split('|');
+      A.house = h; A.street = s; A.page = 0; $('#fHouse').value = h; $('#fStreet').value = s; paintResults();
+      toast(`Showing visits to No. ${h}, ${s}`);
+    });
+    $$('[data-photo]').forEach((b) => b.onclick = () => {
+      const r = A.records.find((x) => x.id === b.dataset.id);
+      openPhoto(b.dataset.photo, b.dataset.kind, r);
+    });
+  }
+
+  const photoCache = new Map();
+  async function openPhoto(photoId, kind, r) {
+    const el = document.createElement('div');
+    el.className = 'viewer';
+    el.innerHTML = `<div class="viewer-top">
+        <div class="title">${esc(kind)} · <b>${esc(r ? r.plate : '')}</b><span>${r ? `${esc(prettyDate(r.date))} ${esc(r.time)} · No. ${esc(r.house)}, ${esc(r.street)}` : ''}</span></div>
+        <a class="icon-btn" id="dlPhoto" hidden download="${esc((r ? r.id : 'photo') + '_' + kind.toLowerCase())}.jpg">${ICON.download}</a>
+        <button class="icon-btn" id="closeViewer" aria-label="Close">${ICON.close}</button>
+      </div>
+      <div class="viewer-body"><div class="loading" style="color:#fff"><div class="spinner"></div>Loading photo…</div></div>`;
+    document.body.appendChild(el);
+    const close = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    $('#closeViewer', el).onclick = close;
+    el.addEventListener('click', (e) => { if (e.target.classList.contains('viewer-body')) close(); });
+    try {
+      let url = photoCache.get(photoId);
+      if (!url) { url = (await api('photo', { id: photoId })).dataUrl; photoCache.set(photoId, url); }
+      if (!el.isConnected) return;
+      $('.viewer-body', el).innerHTML = `<img src="${url}" alt="${esc(kind)} photo">`;
+      const dl = $('#dlPhoto', el); dl.href = url; dl.hidden = false;
+    } catch (err) {
+      if (err instanceof AuthError) { close(); return handleError(err); }
+      $('.viewer-body', el).innerHTML = `<div class="loading" style="color:#fff">${esc(err.message)}</div>`;
+    }
+  }
+
+  function exportCsv() {
+    const list = sorted(filtered());
+    if (!list.length) return toast('Nothing to export.');
+    const driveLink = (id) => (!id || DEMO ? '' : 'https://drive.google.com/file/d/' + id + '/view');
+    const cell = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const head = ['Date', 'Time', 'Street', 'House No', 'Plate No', 'Recorded By', 'Notes', 'License Photo', 'Plate Photo', 'ID'];
+    const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, r.street, r.house, r.plate, r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.id].map(cell).join(',')));
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const [from, to] = rangeDates();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `visitors_${from || 'all'}${to && to !== from ? '_to_' + to : ''}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  // ---------- start ----------
+  route();
+})();

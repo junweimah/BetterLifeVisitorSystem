@@ -1,0 +1,116 @@
+# Better Life Visitor System — Phase 1
+
+A phone-first visitor log for a gated and guarded neighbourhood.
+
+- **Guard** (on the guard-house phone) photographs the driver's license, types the car plate (plate photo is optional), taps the street (**8/7** or **8/6**), types the house number and saves. The date and time are stamped automatically by the server when the entry is saved.
+- **Admin** logs in to see every visit in a table, with filters by date range, street, house number, plate and note. The admin page also shows summary counts and a CSV export, and you can view each photo.
+
+Phase 2 (residents pre-registering visitors) is not built yet.
+
+---
+
+## How it works
+
+```
+ Guard phone / Admin browser                     Google (free)
+┌───────────────────────────┐   HTTPS (JSON)   ┌──────────────────────────────┐
+│  Website on GitHub Pages  │ ───────────────▶ │  Apps Script web app         │
+│  index.html, js, css      │                  │  - checks login              │
+│  (no secrets inside)      │ ◀─────────────── │  - Google Sheet = database   │
+└───────────────────────────┘                  │  - Drive folder = photos     │
+                                               └──────────────────────────────┘
+```
+
+**Why not a JSON file plus base64 images in the GitHub repo?**
+- GitHub Pages only serves files. To write to the repo, the guard's phone would need a GitHub access token. Anyone who opens the website could read that token.
+- Driver's licenses are personal data. In a public repo, everyone could see them. Even in a private repo, they would stay in the git history for good.
+- Every saved photo would add a commit, so the repo would grow quickly.
+
+**What this setup does instead:**
+- **Website** — GitHub Pages hosts it free on your account. It holds no passwords or keys.
+- **Records** — they go into a Google Sheet. The committee can open, sort and download it directly.
+- **Photos** — the browser shrinks each photo to a JPEG of about 150–300 KB. It sends the photo as base64, and the backend saves it as a normal image file in a **private** Google Drive folder. Drive's 15 GB free storage holds tens of thousands of photos.
+- **Logins** — the backend checks them. Admin-only actions (listing records, viewing photos) are refused unless the login is the admin's.
+
+---
+
+## 1. Backend setup (Google, about 10 minutes)
+
+Use the Google account the committee will own, ideally a shared committee Gmail account rather than a personal one.
+
+1. Go to <https://sheets.new> to create a new Google Sheet. Name it **Better Life Visitor Log**.
+2. In the sheet, open **Extensions → Apps Script**.
+3. Delete the sample code. Paste the whole of [`backend/Code.gs`](backend/Code.gs) and click **Save**.
+4. **Change the passwords** at the top of the file, in `USERS`. The defaults are `admin/admin` and `guard/guard`.
+5. In the toolbar's function menu, choose **`setup`** and click **Run**. Google will ask for permission: click *Review permissions*, pick your account, then *Advanced → Go to project (unsafe) → Allow*. Google shows this warning for every personal script. After it runs, the sheet has a **Visits** tab, and a Drive folder named **Better Life Visitor Photos** exists.
+6. Click **Deploy → New deployment**. Click the gear icon, choose **Web app**, and set:
+   - *Execute as*: **Me**
+   - *Who has access*: **Anyone** (the script checks logins itself)
+7. Click **Deploy** and copy the **Web app URL**. It ends in `/exec`.
+
+> If you edit `Code.gs` later, for example to change a password, go to **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. The URL stays the same.
+
+## 2. Website setup (GitHub Pages)
+
+1. Upload everything in this folder to the repo `junweimah/BetterLifeVisitorSystem`. On github.com, use **Add file → Upload files** and drag the files in, or use `git push`.
+2. Open `config.js` in the repo, click ✏️, paste the Web app URL into `API_URL` and commit:
+   ```js
+   API_URL: "https://script.google.com/macros/s/AKfy.../exec",
+   ```
+3. Go to **Settings → Pages → Build and deployment**, choose *Source: Deploy from a branch*, *Branch: `main` / `(root)`*, and click **Save**.
+4. After about a minute, the site is live at **https://junweimah.github.io/BetterLifeVisitorSystem/**.
+
+If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browser only, and you can try it with `guard/guard` or `admin/admin`.
+
+## 3. On the guard's phone
+
+1. Open the site in Chrome (Android) or Safari (iPhone) and log in as the guard. The login lasts 30 days.
+2. Add it to the home screen so it opens like an app. In Chrome, use **⋮ → Add to Home screen**. In Safari, use **Share → Add to Home Screen**.
+3. On the first photo, allow camera access when the phone asks.
+
+---
+
+## Using it
+
+**Guard:** tap the license box to take the photo → type the plate → tap 8/7 or 8/6 → type the house number → **Save entry** → **Next visitor**. If a house number has a letter (for example 12A), tap **ABC** to switch the keyboard. The bottom of the screen lists entries saved from that phone today, so the guard can check them.
+
+**Admin:**
+- Use the date chips (Today, Yesterday, 7 days, 30 days, This month, All time, Custom) to pick a range.
+- Filter by street, house number, plate (partial matches work, and spaces don't matter) and note or guard.
+- Tap any plate or house badge to filter by it.
+- Click a column header to sort.
+- Tap **License** or **Plate** on a row to view that photo, and download it from there.
+- **CSV** exports the filtered rows. The CSV includes Drive links to the photos, which open for anyone the Drive folder is shared with.
+- The **New entry** tab lets the admin record a visit too.
+
+The Google Sheet is always available as a second view of the same data.
+
+## Settings
+
+| What | Where |
+|---|---|
+| Usernames and passwords | `USERS` in `backend/Code.gs` (redeploy after changing) |
+| Streets | `STREETS` in **both** `backend/Code.gs` and `config.js` |
+| Time zone | `TIMEZONE` in both files (default `Asia/Kuala_Lumpur`) |
+| Estate name shown in the app | `ESTATE_NAME` in `config.js` |
+| How long logins last | `SESSION_HOURS` in `backend/Code.gs` |
+
+Changing a password logs out everyone who used the old one.
+
+## Privacy notes
+
+- License photos are personal data under Malaysia's PDPA. Keep the Drive folder private and share it only with committee members who need it. Agree on how long photos are kept, and delete old ones from the Drive folder when that time is up.
+- Use strong passwords. `admin/admin` is only a placeholder.
+- Making this repo public is safe: it holds no passwords or keys. The `API_URL` is useless without a valid login.
+
+## Files
+
+```
+index.html            app shell
+config.js             API URL, estate name, streets
+css/app.css           styles (phone first)
+js/app.js             app logic, including demo mode and photo compression
+manifest.webmanifest  "Add to Home Screen" support
+assets/               icons
+backend/Code.gs       Google Apps Script backend (paste into Apps Script; GitHub Pages does not run it)
+```
