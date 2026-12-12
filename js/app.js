@@ -41,7 +41,7 @@
   // Each street gets its own colour (st-0, st-1, …) so 8/7 and 8/6 are easy to tell apart.
   const streetCls = (s) => 'st-' + Math.max(0, CFG.STREETS.indexOf(s)) % 4;
   const streetTag = (s) => `<span class="street-tag ${streetCls(s)}">${esc(s)}</span>`;
-  const REASONS = ['Visiting family/friend', 'Delivery', 'Grab / taxi', 'Contractor / repair', 'Viewing house'];
+  const REASONS = ['Visiting family / friends', 'Delivery', 'Grab / taxi', 'Contractor / repair', 'House Viewing'];
 
   const ICON = {
     home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg>',
@@ -119,7 +119,7 @@
     },
     seed() {
       const plates = ['WXY 1234', 'BMK 8821', 'VEA 302', 'JRT 5590', 'PKN 77', 'WB 4410 K', 'BPQ 6123', 'VDE 9001', 'AKC 318', 'WTU 2667'];
-      const notes = ['Visiting family/friend', 'Delivery', 'Grab / taxi', 'Contractor - aircond service', 'Visiting family/friend', 'Delivery - Lalamove', 'Family visit', 'Grab / taxi', 'Viewing house', 'Delivery'];
+      const notes = ['Visiting family / friends', 'Delivery', 'Grab / taxi', 'Contractor - aircond service', 'Visiting family / friends', 'Delivery - Lalamove', 'Family visit', 'Grab / taxi', 'House Viewing', 'Delivery'];
       const out = [];
       const now = Date.now();
       let seq = 0;
@@ -338,7 +338,7 @@
         <section class="field" id="fHouse">
           <div class="field-head"><span class="step">4</span><h2>House number</h2><span class="req">Required</span></div>
           <div class="house-row">
-            <input class="input" id="house" maxlength="6" value="${esc(form.house)}" inputmode="numeric" pattern="[0-9]*"
+            <input class="input" id="house" maxlength="2" value="${esc(form.house)}" inputmode="numeric" pattern="[0-9]*"
               autocomplete="off" enterkeyhint="done" placeholder="e.g. 12" aria-label="House number">
           </div>
         </section>
@@ -397,8 +397,8 @@
   function paintPlatePhoto() {
     const box = $('#plateCap');
     box.innerHTML = form.platePhoto
-      ? `<img class="mini-thumb" src="${form.platePhoto}" alt="Plate photo"><span class="muted" style="flex:1;font-size:14px">Plate photo added</span><button type="button" class="link-btn" id="rmPlate">Remove</button>`
-      : `<label class="btn sm">${ICON.camera} Add plate photo (optional)<input type="file" accept="image/*" capture="environment" id="plateInput"></label>`;
+      ? `<img class="mini-thumb" src="${form.platePhoto}" alt="Plate / car photo"><span class="muted" style="flex:1;font-size:14px">Plate / car photo added</span><button type="button" class="link-btn" id="rmPlate">Remove</button>`
+      : `<label class="btn sm">${ICON.camera} Add plate photo / car (optional)<input type="file" accept="image/*" capture="environment" id="plateInput"></label>`;
     const rm = $('#rmPlate');
     if (rm) rm.onclick = () => { form.platePhoto = null; paintPlatePhoto(); };
     const inp = $('#plateInput');
@@ -468,7 +468,7 @@
 
     const house = $('#house');
     house.oninput = () => {
-      const v = house.value.replace(/[^0-9]/g, ''); // house numbers are digits only
+      const v = house.value.replace(/[^0-9]/g, '').slice(0, 2); // house numbers: digits only, max 2
       if (v !== house.value) house.value = v;
       form.house = v; paintStatus();
     };
@@ -706,7 +706,7 @@
         <td class="c-house"><span class="house-no">No. ${esc(r.house)}</span> ${streetTag(r.street)}</td>
         <td class="c-photos">
           ${r.licensePhotoId ? `<button class="photo-btn" data-photo="${esc(r.licensePhotoId)}" data-kind="License" data-id="${esc(r.id)}">${ICON.id}License</button>` : '<span class="muted">—</span>'}
-          ${r.platePhotoId ? `<button class="photo-btn" data-photo="${esc(r.platePhotoId)}" data-kind="Plate" data-id="${esc(r.id)}">${ICON.car}Plate</button>` : ''}
+          ${r.platePhotoId ? `<button class="photo-btn" data-photo="${esc(r.platePhotoId)}" data-kind="Plate / car" data-id="${esc(r.id)}">${ICON.car}Plate / car</button>` : ''}
         </td>
         <td class="c-by">${esc(r.by)}</td>
         <td class="c-notes notes-cell">${esc(r.notes)}</td>

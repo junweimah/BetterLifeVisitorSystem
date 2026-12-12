@@ -170,8 +170,9 @@ function submit_(req, user) {
   const street = String(req.street || '').trim();
   if (STREETS.indexOf(street) < 0) throw new Error('Please choose the street.');
 
-  const house = String(req.house || '').toUpperCase().replace(/[^0-9A-Z\-\/ ]/g, '').trim().slice(0, 10);
+  const house = String(req.house || '').replace(/[^0-9]/g, '');
   if (!house) throw new Error('Please enter the house number.');
+  if (house.length > 2) throw new Error('House number can be at most 2 digits.');
 
   const plate = String(req.plate || '').toUpperCase().replace(/[^0-9A-Z ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 15);
   if (!plate) throw new Error('Please enter the car plate number.');
@@ -349,7 +350,8 @@ function repairRows() {
  */
 function monthFolder_(date) {
   const year = Utilities.formatDate(date, TIMEZONE, 'yyyy');
-  const month = MONTHS[Number(Utilities.formatDate(date, TIMEZONE, 'M')) - 1];
+  const m = Number(Utilities.formatDate(date, TIMEZONE, 'M'));
+  const month = monthFolderName_(m);          // "01 Jan" … "12 Dec" so Drive lists them in order
   const key = 'FOLDER_' + year + '_' + month;
   const props = PropertiesService.getScriptProperties();
 
@@ -362,7 +364,9 @@ function monthFolder_(date) {
     const again = usableFolder_(props.getProperty(key));
     if (again) return again;
     const root = DriveApp.getFolderById(prop_('FOLDER_ID'));
-    const folder = childFolder_(childFolder_(root, year), month);
+    const yearFolder = childFolder_(root, year);
+    renameOldMonthFolder_(yearFolder, MONTHS[m - 1], month);
+    const folder = childFolder_(yearFolder, month);
     props.setProperty(key, folder.getId());
     return folder;
   } finally {
@@ -371,6 +375,20 @@ function monthFolder_(date) {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function monthFolderName_(m) {
+  return ('0' + m).slice(-2) + ' ' + MONTHS[m - 1];
+}
+
+/** Folders made by the earlier version were named "Dec"; rename them to "12 Dec". */
+function renameOldMonthFolder_(yearFolder, oldName, newName) {
+  if (yearFolder.getFoldersByName(newName).hasNext()) return;
+  const it = yearFolder.getFoldersByName(oldName);
+  while (it.hasNext()) {
+    const f = it.next();
+    if (!f.isTrashed()) { f.setName(newName); return; }
+  }
+}
 
 function usableFolder_(id) {
   if (!id) return null;
