@@ -104,6 +104,7 @@ function doPost(e) {
       case 'me':     return json_({ ok: true, user: user });
       case 'submit': return json_(submit_(req, user));
       case 'list':   requireAdmin_(user); return json_(list_(req));
+      case 'today':  return json_(today_());
       case 'photo':  requireAdmin_(user); return json_(photo_(req));
       default:       return json_({ ok: false, error: 'Unknown action.' });
     }
@@ -196,7 +197,14 @@ function submit_(req, user) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    sheet_().appendRow(row);
+    const sheet = sheet_();
+    const r = sheet.getLastRow() + 1;
+    if (r > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 500);
+    const range = sheet.getRange(r, 1, 1, row.length);
+    // Set the formats first so Sheets keeps "8/7", "2026-12-12" etc. as text
+    // instead of turning them into dates (appendRow does that).
+    range.setNumberFormats([HEADERS.map((h) => (h === 'Timestamp' ? 'yyyy-mm-dd hh:mm:ss' : '@'))]);
+    range.setValues([row]);
   } finally {
     lock.releaseLock();
   }
@@ -206,22 +214,36 @@ function submit_(req, user) {
 function list_(req) {
   const from = isYmd_(req.from) ? req.from : '0000-00-00';
   const to = isYmd_(req.to) ? req.to : '9999-99-99';
+  const out = readRecords_(from, to, MAX_LIST_ROWS);
+  return { ok: true, records: out, truncated: out.length >= MAX_LIST_ROWS };
+}
+
+/** Today's entries from every device, for the guard screen. No photos. */
+function today_() {
+  const d = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  const recs = readRecords_(d, d, 300).map((r) => ({
+    id: r.id, ts: r.ts, date: r.date, time: r.time, street: r.street,
+    house: r.house, plate: r.plate, by: r.by, notes: r.notes,
+  }));
+  return { ok: true, records: recs };
+}
+
+function readRecords_(from, to, limit) {
   const sheet = sheet_();
   const last = sheet.getLastRow();
-  if (last < 2) return { ok: true, records: [], truncated: false };
-
+  if (last < 2) return [];
   const values = sheet.getRange(2, 1, last - 1, HEADERS.length).getValues();
   const out = [];
   for (let i = values.length - 1; i >= 0; i--) { // newest rows are at the bottom
     const v = values[i];
     if (!v[COL['ID']]) continue;
-    const d = String(v[COL['Date']]);
-    if (d < from || d > to) continue;
-    out.push(toRecord_(v));
-    if (out.length >= MAX_LIST_ROWS) break;
+    const rec = toRecord_(v);
+    if (rec.date < from || rec.date > to) continue;
+    out.push(rec);
+    if (out.length >= limit) break;
   }
   out.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0));
-  return { ok: true, records: out, truncated: out.length >= MAX_LIST_ROWS };
+  return out;
 }
 
 function photo_(req) {
@@ -243,14 +265,28 @@ function photo_(req) {
 
 // ----- Helpers -------------------------------------------------------------
 
+/**
+ * Turns a sheet row into a record. Copes with cells that Google Sheets
+ * auto-converted to dates or numbers (e.g. "8/7" → 7 Aug, "2026-12-12" → a date).
+ */
 function toRecord_(v) {
-  const ts = v[COL['Timestamp']] instanceof Date ? v[COL['Timestamp']].toISOString() : String(v[COL['Timestamp']]);
+  const tsCell = v[COL['Timestamp']];
+  let ts, date, time;
+  if (tsCell instanceof Date) {
+    ts = tsCell.toISOString();
+    date = Utilities.formatDate(tsCell, TIMEZONE, 'yyyy-MM-dd');
+    time = Utilities.formatDate(tsCell, TIMEZONE, 'HH:mm:ss');
+  } else {
+    ts = String(tsCell);
+    date = cellText_(v[COL['Date']], 'yyyy-MM-dd');
+    time = cellText_(v[COL['Time']], 'HH:mm:ss');
+  }
   return {
     id: String(v[COL['ID']]),
     ts: ts,
-    date: String(v[COL['Date']]),
-    time: String(v[COL['Time']]),
-    street: String(v[COL['Street']]),
+    date: date,
+    time: time,
+    street: streetText_(v[COL['Street']]),
     house: String(v[COL['House No']]),
     plate: String(v[COL['Plate No']]),
     licensePhotoId: String(v[COL['License Photo ID']] || ''),
@@ -258,6 +294,55 @@ function toRecord_(v) {
     by: String(v[COL['Recorded By']] || ''),
     notes: String(v[COL['Note/Reason']] || ''),
   };
+}
+
+let sheetTz_cache_ = null;
+function sheetTz_() {
+  if (!sheetTz_cache_) sheetTz_cache_ = SpreadsheetApp.openById(prop_('SHEET_ID')).getSpreadsheetTimeZone();
+  return sheetTz_cache_;
+}
+
+function cellText_(cell, pattern) {
+  if (cell instanceof Date) {
+    const tz = sheetTz_();
+    return Utilities.formatDate(cell, tz, pattern);
+  }
+  return String(cell == null ? '' : cell);
+}
+
+/** A street such as "8/7" may have been turned into a date (7 Aug or 8 Jul). */
+function streetText_(cell) {
+  if (!(cell instanceof Date)) return String(cell == null ? '' : cell);
+  const tz = sheetTz_();
+  const md = Utilities.formatDate(cell, tz, 'M/d');
+  const dm = Utilities.formatDate(cell, tz, 'd/M');
+  if (STREETS.indexOf(md) >= 0) return md;
+  if (STREETS.indexOf(dm) >= 0) return dm;
+  return md;
+}
+
+/**
+ * Optional: run once from the editor to rewrite rows saved before this fix,
+ * so the Date, Time and Street columns show as plain text in the sheet.
+ */
+function repairRows() {
+  const sheet = sheet_();
+  const last = sheet.getLastRow();
+  if (last < 2) return;
+  const range = sheet.getRange(2, 1, last - 1, HEADERS.length);
+  const fixed = range.getValues().map((v) => {
+    if (!v[COL['ID']]) return v;
+    const r = toRecord_(v);
+    const out = v.slice();
+    out[COL['Date']] = r.date;
+    out[COL['Time']] = r.time;
+    out[COL['Street']] = r.street;
+    out[COL['House No']] = r.house;
+    return out;
+  });
+  range.setNumberFormats(fixed.map(() => HEADERS.map((h) => (h === 'Timestamp' ? 'yyyy-mm-dd hh:mm:ss' : '@'))));
+  range.setValues(fixed);
+  Logger.log('Repaired ' + fixed.length + ' rows.');
 }
 
 function savePhoto_(folder, dataUrl, name) {

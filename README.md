@@ -30,7 +30,7 @@ Phase 2 (residents pre-registering visitors) is not built yet.
 - **Website** — GitHub Pages hosts it free on your account. It holds no passwords or keys.
 - **Records** — they go into a Google Sheet. The committee can open, sort and download it directly.
 - **Photos** — the browser shrinks each photo to a JPEG of about 150–300 KB. It sends the photo as base64, and the backend saves it as a normal image file in a **private** Google Drive folder. Drive's 15 GB free storage holds tens of thousands of photos.
-- **Logins** — the backend checks them. Admin-only actions (listing records, viewing photos) are refused unless the login is the admin's.
+- **Logins** — the backend checks them. Guards see the list of today's entries from every device (no photos). Admin-only actions (listing records, viewing photos) are refused unless the login is the admin's.
 
 ---
 
@@ -59,6 +59,10 @@ Google shows this generic message for several different problems. Check these in
 5. **Find the real error.** In the left sidebar, open **Executions** (☰ icon) and click the failed `setup` run. It shows the actual message.
 6. **Google is having a temporary problem.** Wait a few minutes, reload the page and try again.
 
+### If the sheet shows the street (8/7) or the date as a calendar date
+
+Older versions of the backend let Google Sheets turn "8/7" into 7 August. The current version saves these as plain text, and it still reads older rows correctly. To tidy the older rows in the sheet itself, choose **`repairRows`** in the function dropdown and click **Run** once.
+
 > If you edit `Code.gs` later, for example to change a password, go to **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. The URL stays the same.
 
 ## 2. Website setup (GitHub Pages)
@@ -83,7 +87,7 @@ If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browse
 
 ## Using it
 
-**Guard:** tap the license box to take the photo → type the plate → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. If a house number has a letter (for example 12A), tap **ABC** to switch the keyboard. The bottom of the screen lists entries saved from that phone today, so the guard can check them.
+**Guard:** tap the license box to take the photo → type the plate → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. If a house number has a letter (for example 12A), tap **ABC** to switch the keyboard. The bottom of the screen lists today's entries from all devices, so the guard can check them. It doesn't show photos.
 
 **Admin:**
 - Use the date chips (Today, Yesterday, 7 days, 30 days, This month, All time, Custom) to pick a range.

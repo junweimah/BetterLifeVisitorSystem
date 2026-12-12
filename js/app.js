@@ -25,7 +25,8 @@
 
   const fmtYmd = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
   const fmtHms = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-  const ymd = (d) => fmtYmd.format(d);
+  // Build yyyy-mm-dd from parts: some browsers format en-CA dates differently.
+  const ymd = (d) => { const p = {}; fmtYmd.formatToParts(d).forEach((x) => { p[x.type] = x.value; }); return `${p.year}-${p.month}-${p.day}`; };
   const hms = (d) => fmtHms.format(d);
   const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
   const prettyDate = (s) => {
@@ -165,6 +166,10 @@
         if (!store.set('vs_demo_records', all)) return { ok: false, error: 'Demo storage on this device is full. Clear site data to reset.' };
         return { ok: true, record: rec };
       }
+      if (req.action === 'today') {
+        const d = ymd(new Date());
+        return { ok: true, records: this.records().filter((r) => r.date === d).sort((a, b) => (a.ts < b.ts ? 1 : -1)) };
+      }
       if (user.r !== 'admin') return { ok: false, error: 'Only the admin can do this.' };
       if (req.action === 'list') {
         const from = req.from || '0000', to = req.to || '9999';
@@ -286,6 +291,7 @@
       try {
         const res = await api('login', { username: $('#u').value, password: $('#p').value });
         setSession({ token: res.token, user: res.user, exp: res.exp });
+        A.loaded = false; A.records = [];
         route();
       } catch (err) {
         renderLogin(err.message);
@@ -303,6 +309,7 @@
     app.innerHTML = header('Record a visitor') + `<main class="wrap">${guardFormHtml()}${recentHtml()}</main>`;
     bindLogout();
     bindGuardForm();
+    loadRecent();
   }
 
   function guardFormHtml() {
@@ -351,14 +358,32 @@
       </form>`;
   }
 
+  // Today's entries from every device (loaded from the server, so it is the
+  // same on the guard phone and on any other browser).
   function recentHtml() {
-    const today = ymd(new Date());
-    const list = store.get('vs_recent', []).filter((r) => r.date === today);
-    return `<section class="recent">
-      <h3>Saved from this phone today · ${list.length}</h3>
-      ${list.length ? `<ul>${list.slice(0, 15).map((r) => `<li><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`).join('')}</ul>`
-        : '<div class="empty">Nothing yet today.</div>'}
+    return `<section class="recent" id="recent">
+      <h3>Today's entries · <span id="recentCount">…</span></h3>
+      <div id="recentList"><div class="empty">Loading…</div></div>
     </section>`;
+  }
+
+  async function loadRecent() {
+    const box = $('#recentList');
+    if (!box) return;
+    let list;
+    try {
+      list = (await api('today')).records || [];
+    } catch (err) {
+      if (err instanceof AuthError) return handleError(err);
+      if ($('#recentList')) $('#recentList').innerHTML = `<div class="empty">Could not load today's entries. ${esc(err.message)}</div>`;
+      return;
+    }
+    if (!$('#recentList')) return;
+    $('#recentCount').textContent = list.length;
+    $('#recentList').innerHTML = list.length
+      ? `<ul>${list.slice(0, 50).map((r) => `<li><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`).join('')}</ul>`
+        + (list.length > 50 ? `<div class="empty">+ ${list.length - 50} more (admin can see all)</div>` : '')
+      : '<div class="empty">Nothing recorded yet today.</div>';
   }
 
   function paintLicense() {
@@ -484,10 +509,8 @@
           licensePhoto: form.license, platePhoto: form.platePhoto || '', deviceTime: new Date().toISOString(),
         });
         const r = res.record;
-        const recent = store.get('vs_recent', []).filter((x) => x.date === r.date);
-        recent.unshift({ date: r.date, time: r.time, plate: r.plate, house: r.house, street: r.street });
-        store.set('vs_recent', recent.slice(0, 50));
         form = blankForm();
+        A.loaded = false; // admin's records list reloads with the new entry
         showSaved(r);
       } catch (err) {
         btn.disabled = false; btn.textContent = 'Save entry';
@@ -548,6 +571,7 @@
     if (A.tab === 'new') {
       $('#tabBody').innerHTML = `<main class="wrap">${guardFormHtml()}${recentHtml()}</main>`;
       bindGuardForm();
+      loadRecent();
       return;
     }
     $('#tabBody').innerHTML = `<main class="wrap wide">${filtersHtml()}<section class="stats" id="stats"></section>
