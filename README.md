@@ -179,7 +179,7 @@ config.js             API URL, estate name, streets
 css/app.css           styles (phone first)
 js/app.js             app logic, including demo mode and photo compression
 manifest.webmanifest  "Add to Home Screen" support
-assets/               icons
+assets/               icons, and fonts (Plus Jakarta Sans, Barlow Condensed; SIL Open Font License)
 sw.js                 keeps a copy of the app on the phone so it opens offline
 backend/Code.gs       Google Apps Script backend (paste into Apps Script; GitHub Pages does not run it)
 ```

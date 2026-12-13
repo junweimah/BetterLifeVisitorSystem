@@ -388,7 +388,7 @@
       <header class="topbar">
         <div class="brand">
           <div class="brand-mark">${ICON.home}</div>
-          <div class="brand-text"><strong>${esc(CFG.ESTATE_NAME)} · Visitor Log</strong><span>${esc(sub)}</span></div>
+          <div class="brand-text"><strong>${esc(CFG.ESTATE_NAME)} Visitor Log</strong><span>${esc(sub)}</span></div>
         </div>
         ${u ? `<span class="who">${esc(u.name)}</span><button class="icon-btn" id="logoutBtn" aria-label="Log out">${ICON.logout}</button>` : ''}
       </header>
@@ -423,7 +423,7 @@
           <h1>${esc(CFG.ESTATE_NAME)} Visitor Log</h1>
           <p class="sub">Guards record visitors. Admin reviews them.</p>
           ${message ? `<div class="error">${esc(message)}</div>` : ''}
-          ${DEMO ? '<div class="error" style="background:#fff6e5;color:#7a3d00">Demo mode. Try <b>guard / guard</b> or <b>admin / admin</b>.</div>' : ''}
+          ${DEMO ? '<div class="error demo-hint">Demo mode. Try <b>guard / guard</b> or <b>admin / admin</b>.</div>' : ''}
           <div class="stack">
             <div><label class="lbl" for="u">Username</label>
               <input class="input" id="u" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
@@ -464,11 +464,11 @@
   }
 
   function guardFormHtml() {
-    const streets = CFG.STREETS.map((s) => `<button type="button" role="radio" class="${streetCls(s)}" aria-checked="${form.street === s}" data-street="${esc(s)}"><small>STREET</small>${esc(s)}</button>`).join('');
+    const streets = CFG.STREETS.map((s) => `<button type="button" role="radio" class="${streetCls(s)}" aria-checked="${form.street === s}" data-street="${esc(s)}" aria-label="Street ${esc(s)}">${esc(s)}</button>`).join('');
     return `
       <form id="visitForm" novalidate>
         <section class="field" id="fLicense">
-          <div class="field-head"><span class="step">1</span><h2>Driver's license</h2><span class="req">Required</span></div>
+          <div class="field-head"><span class="step">1</span><h2>Driver's license</h2></div>
           <label class="capture" id="licTile">
             <input type="file" accept="image/*" capture="environment" id="licInput" aria-label="Take photo of driver's license">
             <div id="licView"></div>
@@ -476,19 +476,19 @@
         </section>
 
         <section class="field" id="fPlate">
-          <div class="field-head"><span class="step">2</span><h2>Car plate number</h2><span class="req">Required</span></div>
+          <div class="field-head"><span class="step">2</span><h2>Car plate number</h2></div>
           <input class="plate-input" id="plate" placeholder="WXY1234" maxlength="12" value="${esc(form.plate)}"
             autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-label="Car plate number">
           <div class="mini-capture" id="plateCap"></div>
         </section>
 
         <section class="field" id="fStreet">
-          <div class="field-head"><span class="step">3</span><h2>Street</h2><span class="req">Required</span></div>
+          <div class="field-head"><span class="step">3</span><h2>Street</h2></div>
           <div class="seg" role="radiogroup" aria-label="Street">${streets}</div>
         </section>
 
         <section class="field" id="fHouse">
-          <div class="field-head"><span class="step">4</span><h2>House number</h2><span class="req">Required</span></div>
+          <div class="field-head"><span class="step">4</span><h2>House number</h2></div>
           <div class="house-row">
             <input class="input" id="house" maxlength="2" value="${esc(form.house)}" inputmode="numeric" pattern="[0-9]*"
               autocomplete="off" enterkeyhint="done" placeholder="e.g. 12" aria-label="House number">
@@ -496,7 +496,7 @@
         </section>
 
         <section class="field" id="fNotes">
-          <div class="field-head"><span class="step">5</span><h2>Note / Reason</h2><span class="req">Required</span></div>
+          <div class="field-head"><span class="step">5</span><h2>Note / Reason</h2></div>
           <div class="reason-chips">${REASONS.map((r) => `<button type="button" class="reason-chip" data-reason="${esc(r)}" aria-pressed="${form.notes === r}">${esc(r)}</button>`).join('')}</div>
           <textarea id="notes" class="notes-input" maxlength="300" rows="2" placeholder="Tap a reason above, or type it here">${esc(form.notes)}</textarea>
         </section>
@@ -511,7 +511,7 @@
   // same on the guard phone and on any other browser).
   function recentHtml() {
     return `<section class="recent" id="recent">
-      <h3>Today's entries · <span id="recentCount">…</span></h3>
+      <h3>Today's entries <span class="count" id="recentCount">…</span></h3>
       <div id="recentList"><div class="empty">Loading…</div></div>
     </section>`;
   }
@@ -542,7 +542,7 @@
     const pendIds = new Set(pend.map((r) => r.clientId));
     const srv = (server || []).filter((r) => !r.clientId || !pendIds.has(r.clientId));
     const today = ymd(new Date());
-    const row = (r) => `<li class="${r.pending ? 'pending' : ''}"><span class="t">${esc(hm(r.time))}</span><span class="p">${esc(r.plate)}${r.pending ? `<small class="nu">${r.date === today ? '' : esc(prettyDate(r.date)) + ' · '}Not uploaded</small>` : ''}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`;
+    const row = (r) => `<li class="${r.pending ? 'pending' : ''}"><span class="t">${esc(hm(r.time))}</span><span class="p"><span class="plate-tag">${esc(r.plate)}</span>${r.pending ? `<small class="nu">${r.date === today ? '' : esc(prettyDate(r.date)) + ' · '}Not uploaded</small>` : ''}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`;
     const all = pend.concat(srv);
     $('#recentCount').textContent = server === null && !pend.length ? '…' : String(pend.filter((r) => r.date === today).length + srv.length);
     let html = all.length ? `<ul>${all.slice(0, 60).map(row).join('')}</ul>` : '';

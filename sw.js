@@ -1,10 +1,11 @@
 // Keeps a copy of the app on the phone so it still opens with no internet.
 // Visitor entries are NOT stored here; they live in the app's phone storage
 // (IndexedDB) until uploaded.
-const CACHE = 'visitor-log-v1';
+const CACHE = 'visitor-log-v2';
 const APP_FILES = [
   './', './index.html', './config.js', './css/app.css', './js/app.js',
   './manifest.webmanifest', './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png',
+  './assets/fonts/plus-jakarta-sans.woff2', './assets/fonts/barlow-condensed-600.woff2', './assets/fonts/barlow-condensed-700.woff2',
 ];
 
 self.addEventListener('install', (event) => {
