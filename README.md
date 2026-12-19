@@ -98,7 +98,7 @@ If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browse
 
 ## Using it
 
-**Guard:** tap the license box to take the photo → type the plate (no spaces, e.g. `WXY1234`) → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. The house number takes digits only, up to 2 digits. The bottom of the screen lists today's entries from all devices, so the guard can check them. It doesn't show photos.
+**Guard:** tap the license box to take the photo → type the plate (no spaces, e.g. `WXY1234`) → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. The house number takes digits only, and it must exist on the chosen street: 1–76 on 8/7, odd numbers 1–75 on 8/6. If it doesn't, a red message under the field says so and the entry can't be saved. The bottom of the screen lists today's entries from all devices, so the guard can check them. It doesn't show photos.
 
 **Admin:**
 - Use the date chips (Today, Yesterday, 7 days, 30 days, This month, All time, Custom) to pick a range.
@@ -144,6 +144,7 @@ Keep in mind:
 | Usernames | `USERS` in `backend/Code.gs` |
 | Time-of-day periods | `PERIODS` in **both** `backend/Code.gs` and `js/app.js` |
 | Streets | `STREETS` in **both** `backend/Code.gs` and `config.js` (colours follow the order: 1st blue, 2nd orange, 3rd purple, 4th pink) |
+| Valid house numbers per street (8/7: 1–76; 8/6: odd numbers 1–75) | `HOUSES` in **both** `backend/Code.gs` and `js/app.js` |
 | Time zone | `TIMEZONE` in both files (default `Asia/Kuala_Lumpur`) |
 | Estate name shown in the app | `ESTATE_NAME` in `config.js` |
 | Quick-pick reasons on the guard form | `REASONS` near the top of `js/app.js` |

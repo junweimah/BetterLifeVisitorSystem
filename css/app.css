@@ -215,6 +215,9 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .house-row { display: flex; gap: 8px; }
 .house-row .input { height: 64px; font-family: var(--cond); font-size: 36px; font-weight: 700; text-align: center; letter-spacing: .04em; }
 
+.house-row .input[aria-invalid="true"] { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-50); color: var(--red); }
+.field-error { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--red); line-height: 1.4; }
+
 /* Note / Reason */
 .reason-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .reason-chip {

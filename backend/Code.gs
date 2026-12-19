@@ -35,6 +35,9 @@ const USERS = {
 /** Streets the guard can pick from (must match config.js). */
 const STREETS = ['8/7', '8/6'];
 
+/** House numbers that exist on each street (must match HOUSES in js/app.js). */
+const HOUSES = { '8/7': { max: 76 }, '8/6': { max: 75, odd: true } };
+
 /** Time zone used for the recorded date and time. */
 const TIMEZONE = 'Asia/Kuala_Lumpur';
 
@@ -204,9 +207,16 @@ function submit_(req, user) {
   const street = String(req.street || '').trim();
   if (STREETS.indexOf(street) < 0) throw new Error('Please choose the street.');
 
-  const house = String(req.house || '').replace(/[^0-9]/g, '');
+  const house = String(req.house || '').replace(/[^0-9]/g, '').replace(/^0+/, '');
   if (!house) throw new Error('Please enter the house number.');
   if (house.length > 2) throw new Error('House number can be at most 2 digits.');
+  const rule = HOUSES[street];
+  const n = Number(house);
+  if (rule && (n < 1 || n > rule.max || (rule.odd && n % 2 === 0))) {
+    throw new Error('No. ' + house + ' is not on ' + street + '. ' + (rule.odd
+      ? street + ' has odd numbers only: 1, 3, 5 … ' + rule.max + '.'
+      : 'House numbers on ' + street + ' are 1 to ' + rule.max + '.'));
+  }
 
   const plate = String(req.plate || '').toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12); // no spaces
   if (!plate) throw new Error('Please enter the car plate number.');

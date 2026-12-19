@@ -47,6 +47,20 @@
   const periodOf = (time) => { const h = Number(String(time || '').slice(0, 2)); let n = PERIODS[0][0]; PERIODS.forEach(([name, from]) => { if (h >= from) n = name; }); return n; };
   const periodOfRec = (r) => r.period || periodOf(r.time);
   const periodTag = (p) => `<span class="period-tag pd-${esc(p.toLowerCase())}">${esc(p)}</span>`;
+  // House numbers that exist on each street (same rule as HOUSES in backend/Code.gs).
+  const HOUSES = { '8/7': { max: 76 }, '8/6': { max: 75, odd: true } };
+  // Returns a message if the house number does not exist on that street, otherwise ''.
+  const houseProblem = (street, house) => {
+    const rule = HOUSES[street];
+    if (!rule || !house) return '';
+    const n = Number(house);
+    if (!Number.isInteger(n) || n < 1 || n > rule.max || (rule.odd && n % 2 === 0)) {
+      return `No. ${house} is not on ${street}. ` + (rule.odd
+        ? `${street} has odd numbers only: 1, 3, 5 … ${rule.max}.`
+        : `House numbers on ${street} are 1 to ${rule.max}.`);
+    }
+    return '';
+  };
   const REASONS = ['Visiting family / friends', 'Delivery', 'Grab / taxi', 'Contractor / repair', 'House Viewing'];
 
   const ICON = {
@@ -491,8 +505,9 @@
           <div class="field-head"><span class="step">4</span><h2>House number</h2></div>
           <div class="house-row">
             <input class="input" id="house" maxlength="2" value="${esc(form.house)}" inputmode="numeric" pattern="[0-9]*"
-              autocomplete="off" enterkeyhint="done" placeholder="e.g. 12" aria-label="House number">
+              autocomplete="off" enterkeyhint="done" placeholder="e.g. 12" aria-label="House number" aria-describedby="houseErr">
           </div>
+          <div class="field-error" id="houseErr" role="alert" hidden></div>
         </section>
 
         <section class="field" id="fNotes">
@@ -595,7 +610,11 @@
     $('#fLicense').classList.toggle('done', !!form.license);
     $('#fPlate').classList.toggle('done', !!form.plate.trim());
     $('#fStreet').classList.toggle('done', !!form.street);
-    $('#fHouse').classList.toggle('done', !!form.house.trim());
+    const prob = houseProblem(form.street, form.house.trim());
+    $('#fHouse').classList.toggle('done', !!form.house.trim() && !prob);
+    const err = $('#houseErr');
+    err.textContent = prob; err.hidden = !prob;
+    $('#house').setAttribute('aria-invalid', String(!!prob));
     $('#fNotes').classList.toggle('done', !!form.notes.trim());
   }
 
@@ -656,7 +675,7 @@
 
     const house = $('#house');
     house.oninput = () => {
-      const v = house.value.replace(/[^0-9]/g, '').slice(0, 2); // house numbers: digits only, max 2
+      const v = house.value.replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, 2); // digits only, max 2, no leading 0
       if (v !== house.value) house.value = v;
       form.house = v; paintStatus();
     };
@@ -671,6 +690,12 @@
 
     $('#visitForm').onsubmit = async (e) => {
       e.preventDefault();
+      const prob = houseProblem(form.street, form.house.trim());
+      if (prob) {
+        toast(prob, 'error');
+        $('#fHouse').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
       const m = missing();
       if (m.length) {
         toast('Please add: ' + m.join(', '), 'error');
