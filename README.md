@@ -86,7 +86,7 @@ Older versions of the backend let Google Sheets turn "8/7" into 7 August. The cu
 3. Go to **Settings → Pages → Build and deployment**, choose *Source: Deploy from a branch*, *Branch: `main` / `(root)`*, and click **Save**.
 4. After about a minute, the site is live at **https://junweimah.github.io/BetterLifeVisitorSystem/**.
 
-If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browser only, and you can try it with `guard/guard` or `admin/admin`.
+If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browser only.
 
 ## 3. On the guard's phone
 
