@@ -30,7 +30,7 @@ Planned next steps are in the [Roadmap](#roadmap).
 - **Website** — GitHub Pages hosts it free on your account. It holds no passwords or keys.
 - **Records** — they go into a Google Sheet. The committee can open, sort and download it directly.
 - **Photos** — the browser shrinks each photo to a JPEG of about 150–300 KB. It sends the photo as base64, and the backend saves it as a normal image file in a **private** Google Drive folder, sorted into year and month folders (for example `Better Life Visitor Photos/2026/12 Dec`, then `2027/01 Jan`, so Drive lists months in calendar order). New folders are created automatically. Drive's 15 GB free storage holds tens of thousands of photos.
-- **Logins** — the backend checks them. Guards see the list of today's entries from every device (no photos). Admin-only actions (listing records, viewing photos) are refused unless the login is the admin's.
+- **Logins** — the backend checks them. Guards see the entries of the last 7 days at most, from every device (no photos). Admin-only actions (listing records, viewing photos) are refused unless the login is the admin's.
 
 ---
 
@@ -98,7 +98,7 @@ If `API_URL` is empty, the site runs in **demo mode**. Data stays in that browse
 
 ## Using it
 
-**Guard:** tap the license box to take the photo → type the plate (no spaces, e.g. `WXY1234`) → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. The house number takes digits only, and it must exist on the chosen street: 1–76 on 8/7, odd numbers 1–75 on 8/6. If it doesn't, a red message under the field says so and the entry can't be saved. The bottom of the screen lists today's entries from all devices, so the guard can check them. It doesn't show photos.
+**Guard:** tap the license box to take the photo → type the plate (no spaces, e.g. `WXY1234`) → tap 8/7 or 8/6 → type the house number → tap a reason (or type one) → **Save entry** → **Next visitor**. The note/reason is required. The house number takes digits only, and it must exist on the chosen street: 1–76 on 8/7, odd numbers 1–75 on 8/6. If it doesn't, a red message under the field says so and the entry can't be saved. The bottom of the screen lists entries from all devices, with the reason and the time-of-day tag, so the guard can check them. The guard can switch between **Today**, **Yesterday** and **Last 7 days**. It doesn't show photos.
 
 **Admin:**
 - Use the date chips (Today, Yesterday, 7 days, 30 days, This month, All time, Custom) to pick a range.

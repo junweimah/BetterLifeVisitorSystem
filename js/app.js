@@ -197,6 +197,11 @@
         if (!store.set('vs_demo_records', all)) return { ok: false, error: 'Demo storage on this device is full. Clear site data to reset.' };
         return { ok: true, record: rec };
       }
+      if (req.action === 'recent') {
+        const t = ymd(new Date());
+        const [from, to] = req.range === '7d' ? [addDays(t, -6), t] : [addDays(t, -1), addDays(t, -1)];
+        return { ok: true, records: this.records().filter((r) => r.date >= from && r.date <= to).sort((a, b) => (a.ts < b.ts ? 1 : -1)) };
+      }
       if (req.action === 'today') {
         const d = ymd(new Date());
         return { ok: true, records: this.records().filter((r) => r.date === d).sort((a, b) => (a.ts < b.ts ? 1 : -1)) };
@@ -471,9 +476,11 @@
 
   function renderGuard() {
     document.title = 'New visitor · Visitor Log';
+    Recent.range = 'today'; Recent.shown = RECENT_PAGE; // a new entry always goes back to today's list
     app.innerHTML = header('Record a visitor') + `<main class="wrap">${guardFormHtml()}${recentHtml()}</main>`;
     bindLogout();
     bindGuardForm();
+    bindRecent();
     loadRecent();
   }
 
@@ -522,50 +529,106 @@
       </form>`;
   }
 
-  // Today's entries from every device (loaded from the server, so it is the
-  // same on the guard phone and on any other browser).
+  // Entries from every device (loaded from the server, so the list is the same
+  // on the guard phone and on any other browser). The guard can switch between
+  // Today, Yesterday and Last 7 days, and also sees the reason and time of day.
+  // The admin's New entry tab shows the plain list of today's entries.
+  const RECENT_PAGE = 60;
+  const RECENT_RANGES = [
+    { key: 'today', label: 'Today', title: "Today's entries", empty: 'Nothing recorded yet today.' },
+    { key: 'yesterday', label: 'Yesterday', title: "Yesterday's entries", empty: 'Nothing was recorded yesterday.' },
+    { key: '7d', label: 'Last 7 days', title: 'Last 7 days', empty: 'Nothing recorded in the last 7 days.' },
+  ];
+  const Recent = { range: 'today', shown: RECENT_PAGE };
+  const isGuard = () => !!session && session.user.r === 'guard';
+  const recentRange = () => (isGuard() ? RECENT_RANGES.find((x) => x.key === Recent.range) : RECENT_RANGES[0]);
+
   function recentHtml() {
-    return `<section class="recent" id="recent">
-      <h3>Today's entries <span class="count" id="recentCount">…</span></h3>
+    const guard = isGuard();
+    const chips = guard ? `<div class="chips" role="group" aria-label="Date range">${RECENT_RANGES.map((x) => `<button type="button" class="chip" data-recent="${x.key}" aria-pressed="${x.key === Recent.range}">${x.label}</button>`).join('')}</div>` : '';
+    return `<section class="recent${guard ? ' detailed' : ''}" id="recent">
+      <h3><span id="recentTitle">${recentRange().title}</span> <span class="count" id="recentCount">…</span></h3>
+      ${chips}
       <div id="recentList"><div class="empty">Loading…</div></div>
     </section>`;
   }
 
+  function bindRecent() {
+    $$('[data-recent]').forEach((b) => b.onclick = () => {
+      Recent.range = b.dataset.recent; Recent.shown = RECENT_PAGE;
+      $$('[data-recent]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $('#recentTitle').textContent = recentRange().title;
+      loadRecent();
+    });
+  }
+
   async function loadRecent() {
     if (!$('#recentList')) return;
+    const range = recentRange().key;
+    const current = () => $('#recentList') && recentRange().key === range; // still the chosen range?
     const today = ymd(new Date());
-    const cache = store.get('vs_today_cache', null);
-    let server = cache && cache.date === today ? cache.records : null;
-    await paintRecent(server, true);
+    const cacheKey = range === 'today' ? 'vs_today_cache' : 'vs_recent_cache_' + range;
+    const cache = store.get(cacheKey, null);
+    const saved = cache && cache.date === today ? cache.records : null;
+    await paintRecent(saved, { stale: true });
     try {
-      server = (await api('today')).records || [];
-      store.set('vs_today_cache', { date: today, records: server });
+      const res = range === 'today' ? await api('today') : await api('recent', { range });
+      const server = res.records || [];
+      store.set(cacheKey, { date: today, records: server });
+      if (current()) await paintRecent(server, { truncated: !!res.truncated });
     } catch (err) {
       if (err instanceof AuthError) { Sync.authNeeded = true; paintNet(); }
-      await paintRecent(server, true);
-      return;
+      if (!current()) return;
+      const failed = err instanceof NetworkError || err instanceof AuthError ? ''
+        : /unknown action/i.test(err.message) ? 'This list is not available yet. The admin needs to update the system.' : 'Could not load this list. ' + err.message;
+      await paintRecent(saved, { stale: true, failed });
     }
-    await paintRecent(server, false);
   }
 
   // Entries waiting on this phone are listed first, marked "Not uploaded".
-  async function paintRecent(server, stale) {
+  async function paintRecent(server, state) {
     if (!$('#recentList')) return;
+    const { key: range, empty } = recentRange();
     let pend = [];
     try { pend = (await Outbox.all()).map(localRecord).reverse(); } catch (e) { /* ignore */ }
-    if (!$('#recentList')) return;
+    if (!$('#recentList') || recentRange().key !== range) return;
+    const { stale, failed, truncated } = state;
+    const guard = isGuard();
+    const today = ymd(new Date());
+    if (range === 'yesterday') pend = pend.filter((r) => r.date === addDays(today, -1));
+    if (range === '7d') pend = pend.filter((r) => r.date >= addDays(today, -6));
     const pendIds = new Set(pend.map((r) => r.clientId));
     const srv = (server || []).filter((r) => !r.clientId || !pendIds.has(r.clientId));
-    const today = ymd(new Date());
-    const row = (r) => `<li class="${r.pending ? 'pending' : ''}"><span class="t">${esc(hm(r.time))}</span><span class="p"><span class="plate-tag">${esc(r.plate)}</span>${r.pending ? `<small class="nu">${r.date === today ? '' : esc(prettyDate(r.date)) + ' · '}Not uploaded</small>` : ''}</span><span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span></li>`;
+    const waiting = (r) => (r.pending ? `<small class="nu">${r.date === today ? '' : esc(prettyDate(r.date)) + ' · '}Not uploaded</small>` : '');
+    const time = (r) => `<span class="t">${esc(hm(r.time))}</span>`;
+    const plate = (r) => `<span class="plate-tag">${esc(r.plate)}</span>`;
+    const house = (r) => `<span class="h">No. ${esc(r.house)} ${streetTag(r.street)}</span>`;
+    const row = (r) => `<li class="${r.pending ? 'pending' : ''}">${guard
+      ? `${time(r)}<span class="p">${plate(r)}</span><span class="n">${esc(r.notes)}</span>${house(r)}<span class="g">${periodTag(periodOfRec(r))}${waiting(r)}</span>`
+      : `${time(r)}<span class="p">${plate(r)}${waiting(r)}</span>${house(r)}`}</li>`;
     const all = pend.concat(srv);
-    $('#recentCount').textContent = server === null && !pend.length ? '…' : String(pend.filter((r) => r.date === today).length + srv.length);
-    let html = all.length ? `<ul>${all.slice(0, 60).map(row).join('')}</ul>` : '';
-    if (all.length > 60) html += `<div class="empty">+ ${all.length - 60} more (admin can see all)</div>`;
-    if (server === null && stale) html += `<div class="empty">${Sync.online ? 'Loading…' : "No internet. Today's list from the server will show when the internet is back."}</div>`;
+    const counted = range === 'today' ? pend.filter((r) => r.date === today).length + srv.length : all.length;
+    $('#recentCount').textContent = server === null && !pend.length ? (failed ? '–' : '…') : counted + (truncated ? '+' : '');
+    // Last 7 days: a heading where each day starts.
+    let day = '';
+    const heading = (r) => {
+      if (range !== '7d' || r.pending || r.date === day) return '';
+      day = r.date;
+      return `<li class="day">${esc(prettyDate(r.date))}</li>`;
+    };
+    const max = guard ? Recent.shown : RECENT_PAGE;
+    let html = all.length ? `<ul>${all.slice(0, max).map((r) => heading(r) + row(r)).join('')}</ul>` : '';
+    if (all.length > max) {
+      html += guard ? `<button type="button" class="btn block more" id="recentMore">Show more (${all.length - max} left)</button>`
+        : `<div class="empty">+ ${all.length - max} more (admin can see all)</div>`;
+    }
+    if (failed) html += `<div class="empty">${esc(failed)}</div>`;
+    else if (server === null && stale) html += `<div class="empty">${Sync.online ? 'Loading…' : (range === 'today' ? "No internet. Today's list" : 'No internet. This list') + ' from the server will show when the internet is back.'}</div>`;
     else if (stale && !Sync.online) html += '<div class="empty muted-note">No internet. Showing the list from the last time it loaded.</div>';
-    else if (!all.length) html = '<div class="empty">Nothing recorded yet today.</div>';
+    else if (!all.length) html = `<div class="empty">${empty}</div>`;
     $('#recentList').innerHTML = html;
+    const more = $('#recentMore');
+    if (more) more.onclick = () => { Recent.shown += RECENT_PAGE; paintRecent(server, state); };
   }
 
   function paintLicense() {

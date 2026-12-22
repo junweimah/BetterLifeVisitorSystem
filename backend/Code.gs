@@ -49,6 +49,7 @@ const SESSION_HOURS = { admin: 12, guard: 24 * 30 };
 const SHEET_NAME = 'Visits';
 const PHOTO_FOLDER_NAME = 'Better Life Visitor Photos';
 const MAX_LIST_ROWS = 5000;
+const MAX_RECENT_ROWS = 2000; // guard's list
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 
 const HEADERS = [
@@ -133,6 +134,7 @@ function doPost(e) {
       case 'submit': return json_(submit_(req, user));
       case 'list':   requireAdmin_(user); return json_(list_(req));
       case 'today':  return json_(today_());
+      case 'recent': return json_(recent_(req));
       case 'photo':  requireAdmin_(user); return json_(photo_(req));
       default:       return json_({ ok: false, error: 'Unknown action.' });
     }
@@ -311,11 +313,28 @@ function list_(req) {
 /** Today's entries from every device, for the guard screen. No photos. */
 function today_() {
   const d = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
-  const recs = readRecords_(d, d, 300).map((r) => ({
+  return { ok: true, records: readRecords_(d, d, 300).map(withoutPhotos_) };
+}
+
+/**
+ * The guard's "Yesterday" and "Last 7 days" lists. No photos. Only these two
+ * ranges exist, so a guard login can never read further back than 7 days.
+ */
+function recent_(req) {
+  const day = (back) => Utilities.formatDate(new Date(Date.now() - back * 24 * 3600 * 1000), TIMEZONE, 'yyyy-MM-dd');
+  let from, to;
+  if (req.range === 'yesterday') { from = day(1); to = day(1); }
+  else if (req.range === '7d') { from = day(6); to = day(0); }
+  else throw new Error('Unknown date range.');
+  const recs = readRecords_(from, to, MAX_RECENT_ROWS);
+  return { ok: true, records: recs.map(withoutPhotos_), truncated: recs.length >= MAX_RECENT_ROWS };
+}
+
+function withoutPhotos_(r) {
+  return {
     id: r.id, ts: r.ts, date: r.date, time: r.time, street: r.street,
     house: r.house, plate: r.plate, by: r.by, notes: r.notes, period: r.period, clientId: r.clientId,
-  }));
-  return { ok: true, records: recs };
+  };
 }
 
 function readRecords_(from, to, limit) {
