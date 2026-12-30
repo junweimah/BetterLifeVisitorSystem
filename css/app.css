@@ -432,3 +432,30 @@ table.data tbody tr:nth-child(even) { background: #f3f6f4; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
+
+/* ---------- Admin: How it works ---------- */
+.tabs button { white-space: nowrap; }
+@media (max-width: 350px) { .tabs { padding: 0 6px; gap: 0; } .tabs button { padding-left: 9px; padding-right: 9px; } }
+.wrap.help { max-width: 680px; padding-bottom: calc(48px + var(--safe-b)); }
+.help h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; margin: 4px 0 8px; }
+.help h2 { font-size: 18px; font-weight: 750; letter-spacing: -.01em; margin: 30px 0 6px; }
+.help p { margin: 0 0 10px; color: var(--ink-2); line-height: 1.55; }
+.help p b { color: var(--ink); }
+.help .lead { font-size: 17px; margin-bottom: 18px; }
+.fact { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 13px 16px; border-bottom: 1px solid var(--line-2); font-size: 15px; }
+.fact:last-child { border-bottom: 0; }
+.fact > span { color: var(--ink-2); }
+.fact > div { text-align: right; }
+.fact b { font-weight: 700; }
+.fact b.off { color: var(--red); }
+.fact small, .fact-links small { display: block; font-size: 13px; color: var(--ink-3); margin-top: 1px; }
+.fact-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px; }
+.fact-links .btn { text-decoration: none; }
+.fact-links small { flex-basis: 100%; }
+.where > div { padding: 14px 16px; border-bottom: 1px solid var(--line-2); }
+.where > div:last-child { border-bottom: 0; }
+.where h3 { font-size: 15.5px; font-weight: 700; margin: 0; }
+.where p { font-size: 14px; margin: 0 0 8px; color: var(--ink-3); }
+.where dl { display: grid; grid-template-columns: 72px 1fr; gap: 4px 12px; margin: 0; font-size: 14.5px; }
+.where dt { color: var(--ink-3); }
+.where dd { margin: 0; }

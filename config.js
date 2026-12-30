@@ -12,4 +12,10 @@ window.APP_CONFIG = {
 
   // Time zone for dates shown and for the date filters.
   TIMEZONE: "Asia/Kuala_Lumpur",
+
+  // Admin's "How it works" tab. Change false to true to show it.
+  SHOW_HOW_IT_WORKS: false,
+
+  // Who to contact about problems (shown on that tab).
+  CONTACT: "Jun Wei",
 };

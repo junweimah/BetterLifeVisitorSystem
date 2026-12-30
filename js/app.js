@@ -4,6 +4,7 @@
 
   const CFG = Object.assign({
     API_URL: '', ESTATE_NAME: 'Better Life', STREETS: ['8/7', '8/6'], TIMEZONE: 'Asia/Kuala_Lumpur',
+    SHOW_HOW_IT_WORKS: false, CONTACT: 'the committee',
   }, window.APP_CONFIG || {});
   const DEMO = !String(CFG.API_URL || '').trim();
   const TZ = CFG.TIMEZONE;
@@ -189,7 +190,7 @@
           id, ts: now.toISOString(), date: ymd(now), time: hms(now), street: req.street,
           house: String(req.house || '').toUpperCase(), plate: cleanPlate(req.plate).trim(),
           licensePhotoId: 'local:' + id + ':lic', platePhotoId: req.platePhoto ? 'local:' + id + ':plate' : '',
-          by: u, notes: req.notes || '',
+          by: req.savedBy || u, notes: req.notes || '',
         };
         store.set('vs_demo_photo_' + rec.licensePhotoId, req.licensePhoto);
         if (req.platePhoto && !store.set('vs_demo_photo_' + rec.platePhotoId, req.platePhoto)) rec.platePhotoId = '';
@@ -211,6 +212,10 @@
         const from = req.from || '0000', to = req.to || '9999';
         const recs = this.records().filter((r) => r.date >= from && r.date <= to).sort((a, b) => (a.ts < b.ts ? 1 : -1));
         return { ok: true, records: recs, truncated: false };
+      }
+      if (req.action === 'info') {
+        const d = this.records().map((r) => r.date).sort();
+        return { ok: true, visits: d.length, since: d[0] || '', keepPhotoDays: 90, cleanupOn: true, lastCleanup: { at: new Date().toISOString(), photos: 0 }, sheetUrl: '', folderUrl: '' };
       }
       if (req.action === 'photo') {
         const id = String(req.id);
@@ -314,7 +319,7 @@
     let done = 0;
     for (const e of list) {
       try {
-        await api('submit', Object.assign({}, e.payload, { clientId: e.clientId, capturedAt: e.createdAt, deviceTime: e.createdAt }));
+        await api('submit', Object.assign({}, e.payload, { clientId: e.clientId, savedBy: e.user || '', capturedAt: e.createdAt, deviceTime: e.createdAt }));
         await Outbox.del(e.clientId);
         done++; Sync.pending--; Sync.authNeeded = false;
         paintNet(); paintSaveStatus(e.clientId, 'uploaded');
@@ -781,7 +786,7 @@
       } catch (storeErr) {
         // Phone storage unavailable or full: fall back to uploading straight away.
         try {
-          const res = await api('submit', Object.assign({}, entry.payload, { clientId: entry.clientId, capturedAt: entry.createdAt, deviceTime: entry.createdAt }));
+          const res = await api('submit', Object.assign({}, entry.payload, { clientId: entry.clientId, savedBy: entry.user, capturedAt: entry.createdAt, deviceTime: entry.createdAt }));
           form = blankForm(); A.loaded = false;
           showSaved(res.record, null);
         } catch (err) {
@@ -845,11 +850,13 @@
     app.innerHTML = header('Admin') + `
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="records" aria-selected="${A.tab === 'records'}">Records</button>
-        <button role="tab" data-tab="new" aria-selected="${A.tab === 'new'}">New entry</button>
+        <button role="tab" data-tab="new" aria-selected="${A.tab === 'new'}">New entry</button>${CFG.SHOW_HOW_IT_WORKS ? `
+        <button role="tab" data-tab="help" aria-selected="${A.tab === 'help'}">How it works</button>` : ''}
       </nav>
       <div id="tabBody"></div>`;
     bindLogout();
     $$('.tabs [data-tab]').forEach((b) => b.onclick = () => { A.tab = b.dataset.tab; renderAdmin(); });
+    if (A.tab === 'help' && CFG.SHOW_HOW_IT_WORKS) return renderHelp();
     if (A.tab === 'new') {
       $('#tabBody').innerHTML = `<main class="wrap">${guardFormHtml()}${recentHtml()}</main>`;
       bindGuardForm();
@@ -863,6 +870,68 @@
       </div></div><div id="results"></div><div id="pager"></div></section></main>`;
     bindFilters();
     if (!A.loaded) load(); else paintResults();
+  }
+
+  // ---------- Admin: How it works ----------
+  // This text is public (it is part of the website), so it must never contain
+  // passwords, the RA's email address or links to the data. Those links come
+  // from the server, after an admin login.
+  function renderHelp() {
+    document.title = 'How it works · Visitor Log';
+    $('#tabBody').innerHTML = `<main class="wrap help">
+      <h1>How this system works</h1>
+      <p class="lead">Guards record every visitor's car at the gate. The committee can look up who came, when, and to which house.</p>
+      <section class="card facts" id="facts"><div class="fact"><span>Checking the system…</span></div></section>
+
+      <h2>Who can log in</h2>
+      <p>The main guard has his own login. Temporary and replacement guards share the <b>guard</b> login. The committee uses the <b>admin</b> login.</p>
+      <p>Guards can record visits and see the last 7 days, without photos. Only the admin can see all records and photos.</p>
+
+      <h2>How a visit is recorded</h2>
+      <p>The guard photographs the driver's license, enters the car plate, picks the street and house number, and gives a reason. A photo of the plate or car is optional. The date and time are saved automatically.</p>
+
+      <h2>Where the data is</h2>
+      <p>Everything is in the RA's own Google account. The website itself stores no visitor data.</p>
+      <div class="card where">
+        <div><h3>Visit details</h3><p>Date, time, plate, house, reason and guard</p><dl><dt>Where</dt><dd>Google Sheet, <i>Better Life Visitor Log</i></dd><dt>Kept for</dt><dd>Forever</dd></dl></div>
+        <div><h3>Photos</h3><p>License, and plate or car</p><dl><dt>Where</dt><dd>Google Drive folder, <i>Better Life Visitor Photos</i>, by year and month</dd><dt>Kept for</dt><dd><span data-days>90</span> days, then 30 days in the trash</dd></dl></div>
+        <div><h3>Visits not uploaded yet</h3><p>Recorded while there was no internet</p><dl><dt>Where</dt><dd>The guard's phone</dd><dt>Kept for</dt><dd>Until the phone is back online</dd></dl></div>
+      </div>
+
+      <h2>When photos are deleted</h2>
+      <p>Every night at about 3 am, photos of visits more than <span data-days>90</span> days old move to the Google Drive trash. Google deletes them for good 30 days later. The visit details stay.</p>
+      <p>If you need a photo for longer, for example after an incident, download it from <b>Records</b> before the <span data-days>90</span> days are up.</p>
+
+      <h2>When there is no internet</h2>
+      <p>The guard keeps recording as usual. Visits are saved on the phone and upload by themselves later, with the original time. Until then, they don't show in <b>Records</b>.</p>
+
+      <h2>If something looks wrong</h2>
+      <p>Reload the page first. If visits are missing, ask the guard whether the phone shows entries waiting to upload. If the problem stays, contact ${esc(CFG.CONTACT)}.</p>
+    </main>`;
+    loadFacts();
+  }
+
+  async function loadFacts() {
+    let i;
+    try { i = await api('info'); } catch (err) {
+      if (err instanceof AuthError) return handleError(err);
+      if ($('#facts')) $('#facts').innerHTML = '<div class="fact"><span>Live figures are not available right now.</span></div>';
+      return;
+    }
+    if (!$('#facts')) return; // the admin has moved to another tab
+    const day = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }); };
+    const c = i.lastCleanup, at = c && new Date(c.at);
+    const cleanup = !i.cleanupOn ? '<b class="off">Not turned on</b>'
+      : c ? `<b>${esc(day(ymd(at)))}, ${esc(hm(hms(at)))}</b><small>${c.photos ? `${c.photos} photo${c.photos === 1 ? '' : 's'} removed` : 'Nothing was old enough to remove'}</small>`
+        : '<b>On</b><small>First run is tonight</small>';
+    if (i.keepPhotoDays) $$('[data-days]').forEach((e) => { e.textContent = i.keepPhotoDays; });
+    const link = (url, label) => (/^https:\/\//.test(url || '') ? `<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : '');
+    const links = link(i.sheetUrl, 'Open the Sheet') + link(i.folderUrl, 'Open the photo folder');
+    $('#facts').innerHTML = `
+      <div class="fact"><span>Visits recorded</span><div><b>${Number(i.visits).toLocaleString('en-GB')}</b>${i.since ? `<small>since ${esc(day(i.since))}</small>` : ''}</div></div>
+      <div class="fact"><span>Photos kept for</span><div><b>${i.keepPhotoDays ? i.keepPhotoDays + ' days' : 'No limit set'}</b></div></div>
+      <div class="fact"><span>Last photo clean-up</span><div>${cleanup}</div></div>
+      ${links ? `<div class="fact-links">${links}<small>Opens only for people signed in to a Google account with access.</small></div>` : ''}`;
   }
 
   function filtersHtml() {
@@ -952,7 +1021,7 @@
       (!A.period || periodOfRec(r) === A.period) &&
       (!h || normHouse(r.house) === h) &&
       (!p || normPlate(r.plate).includes(p)) &&
-      (!t || (r.notes || '').toLowerCase().includes(t) || (r.by || '').toLowerCase().includes(t)));
+      (!t || (r.notes || '').toLowerCase().includes(t) || (r.by || '').toLowerCase().includes(t) || (r.byName || '').toLowerCase().includes(t)));
   }
 
   function sorted(list) {
@@ -1010,7 +1079,7 @@
           ${r.licensePhotoId ? `<button class="photo-btn" data-photo="${esc(r.licensePhotoId)}" data-kind="License" data-id="${esc(r.id)}">${ICON.id}License</button>` : '<span class="muted">—</span>'}
           ${r.platePhotoId ? `<button class="photo-btn" data-photo="${esc(r.platePhotoId)}" data-kind="Plate / car" data-id="${esc(r.id)}">${ICON.car}Plate / car</button>` : ''}
         </td>
-        <td class="c-by">${esc(r.by)}</td>
+        <td class="c-by">${esc(r.byName || r.by)}</td>
         <td class="c-notes notes-cell">${esc(r.notes)}</td>
       </tr>`).join('')}</tbody></table>`;
     $('#pager').innerHTML = pages > 1 ? `<button class="btn sm" id="prevPg" ${A.page === 0 ? 'disabled' : ''}>Previous</button>
@@ -1069,7 +1138,7 @@
     const driveLink = (id) => (!id || DEMO ? '' : 'https://drive.google.com/file/d/' + id + '/view');
     const cell = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const head = ['Date', 'Time', 'Period', 'Street', 'House No', 'Plate No', 'Recorded By', 'Note/Reason', 'License Photo', 'Plate Photo', 'Uploaded At', 'ID'];
-    const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, periodOfRec(r), r.street, r.house, r.plate, r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.syncedAt ? ymd(new Date(r.syncedAt)) + ' ' + hms(new Date(r.syncedAt)) : '', r.id].map(cell).join(',')));
+    const lines = [head.join(',')].concat(list.map((r) => [r.date, r.time, periodOfRec(r), r.street, r.house, r.plate, r.byName || r.by, r.notes, driveLink(r.licensePhotoId), driveLink(r.platePhotoId), r.syncedAt ? ymd(new Date(r.syncedAt)) + ' ' + hms(new Date(r.syncedAt)) : '', r.id].map(cell).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     const [from, to] = rangeDates();
     const a = document.createElement('a');

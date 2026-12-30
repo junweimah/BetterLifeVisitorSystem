@@ -21,11 +21,13 @@ const CLEANUP_RUN_MS = 4.5 * 60 * 1000; // Google stops a run at 6 minutes; the 
 function startDailyCleanup() {
   removeCleanupTriggers_();
   ScriptApp.newTrigger('dailyCleanup').timeBased().everyDays(1).atHour(CLEANUP_HOUR).inTimezone(TIMEZONE).create();
+  PropertiesService.getScriptProperties().setProperty('CLEANUP_ON', 'yes'); // shown on the admin's How it works page
   Logger.log('Daily clean-up is ON. Every night at about ' + CLEANUP_HOUR + ' am, photos of visits older than ' +
     KEEP_PHOTO_DAYS + ' days move to the Drive trash.');
 }
 
 function stopDailyCleanup() {
+  PropertiesService.getScriptProperties().setProperty('CLEANUP_ON', 'no');
   Logger.log(removeCleanupTriggers_() ? 'Daily clean-up is OFF.' : 'Daily clean-up was not on.');
 }
 
@@ -47,6 +49,9 @@ function cleanUp_(preview) {
     if (!preview && isOver && run.complete && isEmpty_(folder)) folder.setTrashed(true);
   });
   const rows = preview ? 0 : markRows_(run);
+  if (!preview) {
+    PropertiesService.getScriptProperties().setProperty('LAST_CLEANUP', JSON.stringify({ at: new Date(now).toISOString(), photos: run.count }));
+  }
 
   Logger.log((preview ? 'PREVIEW, nothing was changed. Photos that would move to the trash: ' : 'Photos moved to the trash: ') + run.count +
     ' (visits before ' + cutoff + ').' + (preview ? '' : ' Visits marked: ' + rows + '.') +

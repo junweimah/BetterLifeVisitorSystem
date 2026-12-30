@@ -42,14 +42,15 @@ Use the Google account the committee will own, ideally a shared committee Gmail 
 2. In the sheet, open **Extensions → Apps Script**.
 3. Delete the sample code. Paste the whole of [`backend/Code.gs`](backend/Code.gs) and click **Save**.
 4. In the toolbar's function menu, choose **`setup`** and click **Run**. Google will ask for permission: click *Review permissions*, pick your account, then *Advanced → Go to project (unsafe) → Allow*. Google shows this warning for every personal script. After it runs, the sheet has a **Visits** tab, and a Drive folder named **Better Life Visitor Photos** exists.
-5. **Set the passwords.** Click **Project Settings (⚙️)**, scroll to **Script properties**, click **Add script property**, and add these two:
+5. **Set the passwords.** Click **Project Settings (⚙️)**, scroll to **Script properties**, click **Add script property**, and add these three:
 
    | Property | Value |
    |---|---|
    | `ADMIN_PASSWORD` | the admin's password |
-   | `GUARD_PASSWORD` | the guard's password |
+   | `MAIN_GUARD_PASSWORD` | the main guard's password (login `yasir`) |
+   | `GUARD_PASSWORD` | the password shared by temporary and replacement guards (login `guard`) |
 
-   Click **Save script properties**. The passwords live only there, never in `Code.gs`, so they are not on GitHub. The usernames stay `admin` and `guard`.
+   Click **Save script properties**. The passwords live only there, never in `Code.gs`, so they are not on GitHub. The usernames are `admin`, `yasir` and `guard`.
 6. Click **Deploy → New deployment**. Click the gear icon, choose **Web app**, and set:
    - *Execute as*: **Me**
    - *Who has access*: **Anyone** (the script checks logins itself)
@@ -140,8 +141,9 @@ Keep in mind:
 
 | What | Where |
 |---|---|
-| Passwords | `ADMIN_PASSWORD` and `GUARD_PASSWORD` in Apps Script → Project Settings → Script properties (takes effect immediately, no redeploy) |
+| Passwords | `ADMIN_PASSWORD`, `MAIN_GUARD_PASSWORD` and `GUARD_PASSWORD` in Apps Script → Project Settings → Script properties (takes effect immediately, no redeploy) |
 | Usernames | `USERS` in `backend/Code.gs` |
+| Show the admin's **How it works** tab, and the contact name on it | `SHOW_HOW_IT_WORKS` and `CONTACT` in `config.js` |
 | Time-of-day periods | `PERIODS` in **both** `backend/Code.gs` and `js/app.js` |
 | Streets | `STREETS` in **both** `backend/Code.gs` and `config.js` (colours follow the order: 1st blue, 2nd orange, 3rd purple, 4th pink) |
 | Valid house numbers per street (8/7: 1–76; 8/6: odd numbers 1–75) | `HOUSES` in **both** `backend/Code.gs` and `js/app.js` |
@@ -151,6 +153,13 @@ Keep in mind:
 | How long logins last | `SESSION_HOURS` in `backend/Code.gs` |
 
 Changing a password logs out everyone who used the old one.
+
+## Guard logins
+
+- **`yasir`** is the main guard. **`guard`** is shared by temporary and replacement guards.
+- Each visit is saved under the login that pressed Save, even if it uploads later, after another guard has logged in.
+- When a temporary guard leaves, change `GUARD_PASSWORD`. That ends the temporary logins only; the main guard stays logged in.
+- To add another login, copy a line in `USERS` in `backend/Code.gs`, give it its own password property, add that property in Script properties, and deploy a new version.
 
 ## Daily photo clean-up
 
@@ -166,7 +175,7 @@ To keep a photo longer, for example after an incident, download it from the admi
 
 `backend/Migration.gs` copies every visit and photo from one Google account to another, while the guard keeps using the old one. Paste it **only into the new account's** Apps Script project, as a second file beside `Code.gs`. It only reads the old account.
 
-1. Set up the new account as in section 1, but copy `ADMIN_PASSWORD`, `GUARD_PASSWORD` and `SECRET` from the old project's Script properties. The same `SECRET` keeps the guard phone logged in.
+1. Set up the new account as in section 1, but copy `ADMIN_PASSWORD`, `GUARD_PASSWORD` and `SECRET` from the old project's Script properties (and `MAIN_GUARD_PASSWORD`, if the old project has it). The same `SECRET` keeps the guard phone logged in.
 2. Share the old Sheet and photo folder with the new account as **Viewer**, and add their links to the new project's Script properties as `OLD_SHEET_ID` and `OLD_FOLDER_ID`.
 3. Run **`copyFromOldSystem`** once. It continues by itself every 10 minutes until everything is copied.
 4. Run **`checkCopy`**. It must say **PASS**.

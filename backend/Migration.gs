@@ -190,7 +190,7 @@ function checkCopy() {
     });
   });
 
-  const settings = ['ADMIN_PASSWORD', 'GUARD_PASSWORD', 'SECRET'].filter((k) => !PropertiesService.getScriptProperties().getProperty(k));
+  const settings = Object.keys(USERS).map((u) => USERS[u].passwordProperty).concat('SECRET').filter((k) => !PropertiesService.getScriptProperties().getProperty(k));
   const linked = {};
   oldRows.forEach((v) => { linked[v[COL['License Photo ID']]] = true; linked[v[COL['Plate Photo ID']]] = true; });
   const unlinked = Object.keys(oldPhotos).filter((id) => !linked[id]).length;

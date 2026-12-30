@@ -9,7 +9,7 @@
  *   1. Paste this file into Extensions → Apps Script of a new Google Sheet.
  *   2. Run `setup` once from the editor and accept the permissions.
  *   3. Set the passwords in Project Settings → Script properties:
- *        ADMIN_PASSWORD and GUARD_PASSWORD
+ *        ADMIN_PASSWORD, MAIN_GUARD_PASSWORD and GUARD_PASSWORD
  *      (kept there, not in this file, so they never end up on GitHub).
  *   4. Deploy → New deployment → Web app
  *        Execute as: Me    Who has access: Anyone
@@ -24,11 +24,13 @@
 /**
  * Login accounts. The passwords are NOT in this file (it is public on GitHub).
  * Set them in Apps Script → Project Settings (⚙️) → Script properties:
- *   ADMIN_PASSWORD = …     GUARD_PASSWORD = …
+ *   ADMIN_PASSWORD = …     MAIN_GUARD_PASSWORD = …     GUARD_PASSWORD = …
+ * "yasir" is the main guard. "guard" is shared by temporary and replacement guards.
  * Changing a password there logs out everyone who used the old one.
  */
 const USERS = {
   admin: { role: 'admin', name: 'Admin', passwordProperty: 'ADMIN_PASSWORD' },
+  yasir: { role: 'guard', name: 'Yasir', passwordProperty: 'MAIN_GUARD_PASSWORD' },
   guard: { role: 'guard', name: 'Guard', passwordProperty: 'GUARD_PASSWORD' },
 };
 
@@ -136,6 +138,7 @@ function doPost(e) {
       case 'today':  return json_(today_());
       case 'recent': return json_(recent_(req));
       case 'photo':  requireAdmin_(user); return json_(photo_(req));
+      case 'info':   requireAdmin_(user); return json_(info_());
       default:       return json_({ ok: false, error: 'Unknown action.' });
     }
   } catch (err) {
@@ -228,6 +231,10 @@ function submit_(req, user) {
   const notes = safeText_(req.notes, 300);
   if (!notes) throw new Error('Please enter the note/reason for the visit.');
   const deviceTime = safeText_(req.deviceTime, 40);
+  // Entries can wait on the phone and upload after another guard has logged in.
+  // savedBy is the login that pressed Save, so the visit keeps the right name.
+  const savedBy = String(req.savedBy || '');
+  const by = Object.prototype.hasOwnProperty.call(USERS, savedBy) ? savedBy : user.u;
 
   // Entries are saved on the phone first and uploaded when there is internet.
   // clientId lets a retried upload be recognised, so it never makes a second row.
@@ -248,7 +255,7 @@ function submit_(req, user) {
 
   const date = Utilities.formatDate(captured, TIMEZONE, 'yyyy-MM-dd');
   const time = Utilities.formatDate(captured, TIMEZONE, 'HH:mm:ss');
-  const row = [id, captured, date, time, street, house, plate, licenseId, plateId, user.u, notes, deviceTime,
+  const row = [id, captured, date, time, street, house, plate, licenseId, plateId, by, notes, deviceTime,
                periodOf_(time), received, clientId];
 
   const lock = LockService.getScriptLock();
@@ -370,6 +377,27 @@ function photo_(req) {
   };
 }
 
+/** Facts for the admin's "How it works" page. */
+function info_() {
+  const props = PropertiesService.getScriptProperties();
+  const sheet = sheet_();
+  const last = sheet.getLastRow();
+  const dates = last < 2 ? [] : sheet.getRange(2, 1, last - 1, HEADERS.length).getValues()
+    .filter((v) => v[COL['ID']]).map((v) => toRecord_(v).date).sort();
+  let lastCleanup = null;
+  try { lastCleanup = JSON.parse(props.getProperty('LAST_CLEANUP') || 'null'); } catch (e) { /* ignore */ }
+  return {
+    ok: true,
+    visits: dates.length,
+    since: dates[0] || '',
+    keepPhotoDays: typeof KEEP_PHOTO_DAYS === 'undefined' ? null : KEEP_PHOTO_DAYS, // set in Cleanup.gs
+    cleanupOn: props.getProperty('CLEANUP_ON') === 'yes',
+    lastCleanup: lastCleanup,
+    sheetUrl: SpreadsheetApp.openById(prop_('SHEET_ID')).getUrl(),
+    folderUrl: DriveApp.getFolderById(prop_('FOLDER_ID')).getUrl(),
+  };
+}
+
 // ----- Helpers -------------------------------------------------------------
 
 /** A photo cell holds a Drive ID, or "deleted <date>" once the daily clean-up (Cleanup.gs) removed it. */
@@ -406,6 +434,7 @@ function toRecord_(v) {
     licensePhotoId: photoIdOf_(v[COL['License Photo ID']]),
     platePhotoId: photoIdOf_(v[COL['Plate Photo ID']]),
     by: String(v[COL['Recorded By']] || ''),
+    byName: (USERS[v[COL['Recorded By']]] || {}).name || '',
     notes: String(v[COL['Note/Reason']] || ''),
     syncedAt: v[COL['Synced At']] instanceof Date ? v[COL['Synced At']].toISOString() : '',
     clientId: String(v[COL['Client ID']] || ''),
