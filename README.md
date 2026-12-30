@@ -152,6 +152,17 @@ Keep in mind:
 
 Changing a password logs out everyone who used the old one.
 
+## Moving to another Google account
+
+`backend/Migration.gs` copies every visit and photo from one Google account to another, while the guard keeps using the old one. Paste it **only into the new account's** Apps Script project, as a second file beside `Code.gs`. It only reads the old account.
+
+1. Set up the new account as in section 1, but copy `ADMIN_PASSWORD`, `GUARD_PASSWORD` and `SECRET` from the old project's Script properties. The same `SECRET` keeps the guard phone logged in.
+2. Share the old Sheet and photo folder with the new account as **Viewer**, and add their links to the new project's Script properties as `OLD_SHEET_ID` and `OLD_FOLDER_ID`.
+3. Run **`copyFromOldSystem`** once. It continues by itself every 10 minutes until everything is copied.
+4. Run **`checkCopy`**. It must say **PASS**.
+5. Put the new Web app URL into `API_URL` in `config.js`, reload the guard phone, then run both functions once more to bring over the last visits.
+6. When the move is finished, delete `Migration.gs` from the new project and remove the two `OLD_` properties.
+
 ## Privacy notes
 
 - License photos are personal data under Malaysia's PDPA. Keep the Drive folder private and share it only with committee members who need it. Agree on how long photos are kept, and delete old ones from the Drive folder when that time is up.
@@ -183,4 +194,5 @@ manifest.webmanifest  "Add to Home Screen" support
 assets/               icons, and fonts (Plus Jakarta Sans, Barlow Condensed; SIL Open Font License)
 sw.js                 keeps a copy of the app on the phone so it opens offline
 backend/Code.gs       Google Apps Script backend (paste into Apps Script; GitHub Pages does not run it)
+backend/Migration.gs  one-off tools for moving to another Google account (not used by the live system)
 ```

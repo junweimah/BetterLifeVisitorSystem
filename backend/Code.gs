@@ -269,6 +269,7 @@ function submit_(req, user) {
     // instead of turning them into dates (appendRow does that).
     range.setNumberFormats([rowFormats_()]);
     range.setValues([row]);
+    SpreadsheetApp.flush(); // finish writing before anyone else looks for the next free row
   } finally {
     lock.releaseLock();
   }
