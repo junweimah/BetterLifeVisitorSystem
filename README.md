@@ -152,6 +152,16 @@ Keep in mind:
 
 Changing a password logs out everyone who used the old one.
 
+## Daily photo clean-up
+
+`backend/Cleanup.gs` keeps license and plate / car photos for **90 days**, then moves them to the Google Drive trash. Google deletes them for good after 30 more days, so a mistake can be undone until then. The visit's row in the sheet is kept forever; its photo cells change to `deleted` and the date, and the admin list no longer shows a photo button for it.
+
+1. In Apps Script, click **+ → Script** next to **Files**, name it *Cleanup*, paste `backend/Cleanup.gs` and save. It needs the current `Code.gs`.
+2. Run **`previewCleanup`** to see what would be removed. It changes nothing.
+3. Run **`startDailyCleanup`** once. It then runs every night at about 3 am. **`stopDailyCleanup`** turns it off.
+
+To keep a photo longer, for example after an incident, download it from the admin page before the 90 days are up. The period is `KEEP_PHOTO_DAYS` at the top of the file.
+
 ## Moving to another Google account
 
 `backend/Migration.gs` copies every visit and photo from one Google account to another, while the guard keeps using the old one. Paste it **only into the new account's** Apps Script project, as a second file beside `Code.gs`. It only reads the old account.
@@ -194,5 +204,6 @@ manifest.webmanifest  "Add to Home Screen" support
 assets/               icons, and fonts (Plus Jakarta Sans, Barlow Condensed; SIL Open Font License)
 sw.js                 keeps a copy of the app on the phone so it opens offline
 backend/Code.gs       Google Apps Script backend (paste into Apps Script; GitHub Pages does not run it)
+backend/Cleanup.gs    optional nightly job that removes photos older than 90 days
 backend/Migration.gs  one-off tools for moving to another Google account (not used by the live system)
 ```

@@ -372,6 +372,12 @@ function photo_(req) {
 
 // ----- Helpers -------------------------------------------------------------
 
+/** A photo cell holds a Drive ID, or "deleted <date>" once the daily clean-up (Cleanup.gs) removed it. */
+function photoIdOf_(cell) {
+  const id = String(cell || '');
+  return /^deleted/.test(id) ? '' : id;
+}
+
 /**
  * Turns a sheet row into a record. Copes with cells that Google Sheets
  * auto-converted to dates or numbers (e.g. "8/7" → 7 Aug, "2026-12-12" → a date).
@@ -397,8 +403,8 @@ function toRecord_(v) {
     street: streetText_(v[COL['Street']]),
     house: String(v[COL['House No']]),
     plate: String(v[COL['Plate No']]),
-    licensePhotoId: String(v[COL['License Photo ID']] || ''),
-    platePhotoId: String(v[COL['Plate Photo ID']] || ''),
+    licensePhotoId: photoIdOf_(v[COL['License Photo ID']]),
+    platePhotoId: photoIdOf_(v[COL['Plate Photo ID']]),
     by: String(v[COL['Recorded By']] || ''),
     notes: String(v[COL['Note/Reason']] || ''),
     syncedAt: v[COL['Synced At']] instanceof Date ? v[COL['Synced At']].toISOString() : '',
